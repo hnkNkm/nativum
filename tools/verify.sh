@@ -8,10 +8,13 @@
 # コミット済み dist/ と src/ の整合は「一時ディレクトリへビルドして cmp」で検査する
 # (CI では ./tools/build.sh && git diff --exit-code -- dist/ && ./tools/verify.sh)。
 #
-# JS 探索は .git / .direnv / .opencode を prune する (.opencode は agent 実行環境)。
+# JS 探索・node_modules・lockfile の探索は .git / .direnv / .opencode を prune する (PRUNE_EXPR。.opencode は agent 実行環境)。
+# ただし GitHub Actions (環境変数 GITHUB_ACTIONS=true) では厳格モードになり .git だけを prune する (下記)。
 # HTML (*.html *.htm *.shtml)・CSS (*.css)・XML として解釈される文書型 (svg 等) の検査は、公式ルート
 # (HTML・XML は examples/ skills/、CSS は src/ examples/ skills/。リンクを辿る) と、リポジトリ全体
 # (JS 探索と同じ prune。リンクは辿らない) の和集合を対象にする (下記 scan_set)。markdown は対象外。
+# 拡張子がそれ以外のファイルは先頭を見て markup か判定し、HTML として検査する / 検査できない文書型として
+# fail にする (下記 sniff_set)。HTML・CSS の対象は NUL バイトを含んではならない (nul_check)。
 #
 # POSIX shell + 標準Unix toolのみ。正規表現は POSIX ERE (\b や \s は使わない)。
 #
@@ -25,6 +28,30 @@ fail() {
   echo "VERIFY FAIL: $1" >&2
   exit 1
 }
+
+# 厳格モード: 環境変数 GITHUB_ACTIONS が true のときだけ有効 (GitHub Actions は常に設定する)。
+#   CI は見ない: エージェントのシェル等、開発機のツールも CI=true を export するため、スイッチにするとローカル実行が
+#   全て厳格モードになり、ignore 済みのツール用ファイル (.opencode/package-lock.json 等) で失敗する。
+#   CI の checkout はコミット済みファイルだけを持つので、.direnv / .opencode 等のツール用ディレクトリの中身は
+#   リポジトリの内容そのもの (.opencode/opencode.json は追跡対象で、ignore されたパスも force-add できる)。
+#   そこで厳格モードでは全ての探索が .git だけを prune し、.direnv / .opencode も検査する。
+#   ローカルではこれらにツールの実行時ファイル (.opencode/package-lock.json, .opencode/node_modules/,
+#   nix-direnv のリンク等) が入るため従来どおり除外する。厳格モードの再現: 新しい clone で
+#   GITHUB_ACTIONS=true ./tools/verify.sh
+#   .git/ は両モードとも検査しない。git は .git/ 以下のパスを保存できないので、リポジトリ経由で
+#   そこへ内容が届くことはなく、.git/refs/heads/fix/x.js のような参照ファイルは誤検出になる。
+#   PRUNE_EXPR: JS/TS・node_modules・lockfile・scan_set (B) の全ての探索が共有する prune 条件 (find の式。単語分割して使う)。
+#   SNIFF_PRUNE: 内容判定の探索 (sniff_set (B)) の prune パターン。ローカルでは先頭が . の最上位エントリを全て
+#     除外する (.omp/ .playwright-mcp/ 等のローカルのツール状態は任意のキャッシュ済みページを持ちうる。
+#     追跡対象の dot ディレクトリは厳格モードが見る)。
+if [ "${GITHUB_ACTIONS:-}" = true ]; then
+  PRUNE_EXPR='-path ./.git'
+  SNIFF_PRUNE='./.git'
+  echo "厳格モード (GITHUB_ACTIONS=true): .direnv / .opencode 等も検査します (除外は .git のみ)"
+else
+  PRUNE_EXPR='-path ./.git -o -path ./.direnv -o -path ./.opencode'
+  SNIFF_PRUNE='./.?*'
+fi
 
 # 一時ディレクトリ (dist drift の一時ビルド先、HTML 正規化コピー、検査ツールの stderr 置き場)。
 TMPDIR_CHECK="$(mktemp -d)"
@@ -75,7 +102,7 @@ find_any() {
 # scan_set <検査名> <公式ルート (空白区切り)> <find の名前条件...>: 検査対象ファイルの一覧を作る。
 #   (A) 公式ルート: find -L (ツリー内のシンボリックリンクのファイル・ディレクトリを辿る。git はリンクを保存し、
 #       ブラウザはリンク先がどこにあってもそのまま配信できるため)。結果は $SCAN_OFFICIAL。
-#   (B) リポジトリ全体: JS/TS 検査と同じ prune (.git / .direnv / .opencode) でリンクは辿らず、名前に合う
+#   (B) リポジトリ全体: JS/TS 検査と同じ prune (PRUNE_EXPR) でリンクは辿らず、名前に合う
 #       ファイルとリンクのうち [ -f ] が真のものだけを ./ なしで $SCAN_REPO へ出す。-f はリンクを 1 回だけ辿るので、
 #       名前が .html のリンクはリンク先を読み、リンク切れ・ディレクトリへのリンクは落ちる。ルート直下に
 #       /nix/store 等へのリンクがあっても、その先は走査しない。
@@ -89,7 +116,7 @@ scan_set() {
   shift 2
   find_run "$_ss_name (公式ルート)" -L $_ss_roots -type f \( "$@" \)
   cp "$FIND_OUT" "$SCAN_OFFICIAL"
-  find_run "$_ss_name (リポジトリ全体)" . \( -path ./.git -o -path ./.direnv -o -path ./.opencode \) -prune -o \
+  find_run "$_ss_name (リポジトリ全体)" . \( $PRUNE_EXPR \) -prune -o \
     \( -type f -o -type l \) \( "$@" \) -print
   : > "$SCAN_REPO"
   while IFS= read -r _ss_p; do
@@ -104,12 +131,43 @@ scan_set() {
   fi
 }
 
+# sort_union <検査名> <出力> <入力...>: 入力の和集合 (LC_ALL=C sort -u) を出力へ書く。sort の失敗は内部エラー。
+sort_union() {
+  _su_name="$1"
+  _su_out="$2"
+  shift 2
+  _su_st=0
+  LC_ALL=C sort -u "$@" > "$_su_out" 2> "$TMPDIR_CHECK/tool.err" || _su_st=$?
+  if [ "$_su_st" -ne 0 ]; then
+    tool_error "$_su_name" sort "$_su_st" "$TMPDIR_CHECK/tool.err"
+  fi
+}
+
+# nul_check <検査名> <ファイル>: ファイルが NUL バイトを含めば fail にする。
+#   UTF-16 などで保存されたページ・スタイルシートはブラウザが描画するが、バイト単位の grep には
+#   <\0s\0c\0r… としか見えず何にも一致しない。NUL を除いたコピーと cmp で比べる
+#   (cmp の終了状態: 0 = 同一 = NUL なし、1 = 差あり = NUL あり、2 以上 = エラー)。
+nul_check() {
+  _nc_st=0
+  LC_ALL=C tr -d '\000' < "$2" > "$TMPDIR_CHECK/nul-stripped.txt" 2> "$TMPDIR_CHECK/tool.err" || _nc_st=$?
+  if [ "$_nc_st" -ne 0 ]; then
+    tool_error "$1" tr "$_nc_st" "$TMPDIR_CHECK/tool.err"
+  fi
+  _nc_st=0
+  cmp -s "$2" "$TMPDIR_CHECK/nul-stripped.txt" 2> "$TMPDIR_CHECK/tool.err" || _nc_st=$?
+  case "$_nc_st" in
+    0) ;;
+    1) fail "unverifiable encoding (NUL byte) found in official examples: $2" ;;
+    *) tool_error "$1" cmp "$_nc_st" "$TMPDIR_CHECK/tool.err" ;;
+  esac
+}
+
 # 1. Nativum Core は HTML+CSS only — JS/TS runtime file が存在しない
-#    (.git / .direnv / .opencode は Core の成果物ではないため除外)
+#    (.git は常に、.direnv / .opencode はローカルのみ除外する。厳格モード = GitHub Actions では .git だけ。PRUNE_EXPR 参照)
 #    -iname で拡張子の大小文字を無視し、mjs/cjs/mts/cts も含める
 #    シンボリックリンクも名前で検査する (-type l)。リンクは辿らない (ツリー内に /nix/store 等への
 #    リンクがあっても、リンク先は走査しない)。リンク先が何であっても、名前が .js なら違反。
-if find_any "JS/TS runtime file" . \( -path ./.git -o -path ./.direnv -o -path ./.opencode \) -prune -o \
+if find_any "JS/TS runtime file" . \( $PRUNE_EXPR \) -prune -o \
     \( -type f -o -type l \) \( \
       -iname '*.js' -o -iname '*.jsx' -o -iname '*.ts' -o -iname '*.tsx' \
       -o -iname '*.mjs' -o -iname '*.cjs' -o -iname '*.mts' -o -iname '*.cts' \
@@ -118,13 +176,13 @@ if find_any "JS/TS runtime file" . \( -path ./.git -o -path ./.direnv -o -path .
 fi
 
 # 2. install artifacts / 依存グラフの痕跡が存在しない
-if find_any "node_modules" . \( -path ./.git -o -path ./.direnv -o -path ./.opencode \) -prune -o \
+if find_any "node_modules" . \( $PRUNE_EXPR \) -prune -o \
     -type d -name node_modules -print; then
   fail "node_modules directory found (installが実行されている)"
 fi
 
 for f in package-lock.json pnpm-lock.yaml yarn.lock npm-shrinkwrap.json; do
-  if find_any "install artifact $f" . \( -path ./.git -o -path ./.direnv -o -path ./.opencode \) -prune -o \
+  if find_any "install artifact $f" . \( $PRUNE_EXPR \) -prune -o \
       -name "$f" -print; then
     fail "package manager install artifact found: $f (Nativum Coreは依存を持たない)"
   fi
@@ -382,16 +440,26 @@ fi
 #   (行単位の検査と同じ)。data: の font を持つ @font-face も違反になる。
 #   違反が見つかったらそのファイルのパスを標準出力へ出す。
 #   探索は scan_set (上記)。リンクの循環で find が失敗したら内部エラー。
+#   @import の対象は .css で終わること (? / # 以降は許容)。対象は引用符付きの文字列、または url( / src( の中身
+#   (引用符付きでもよい)。取り出し (CSS_IMPORT_ANY。閉じていない場合は行末まで) と、.css で終わる形 (CSS_IMPORT_CSS)。
+#   remote と data: の対象は上の検査が先に違反にする。
 CSS_GAP='([[:space:]]|/\*[^*]*\*+([^/*][^*]*\*+)*/)*'
 CSS_URLFN="(url|src)\([[:space:]]*[\"']?[[:space:]]*"
 CSS_IMPORT="@import$CSS_GAP([\"'][[:space:]]*|$CSS_URLFN)"
 CSS_IMGSET="(image-set|image|cross-fade)\([^;{}]*[\"'][[:space:]]*"
 CSS_CTX="($CSS_URLFN|$CSS_IMPORT|$CSS_IMGSET)"
+CSS_IMP_TGT_D="\"[^\"?#]*[.]css([?#][^\"]*)?[[:space:]]*\""
+CSS_IMP_TGT_S="'[^'?#]*[.]css([?#][^']*)?[[:space:]]*'"
+CSS_IMP_TGT_U="[^[:space:]\"'()?#]*[.]css([?#][^[:space:])]*)?"
+CSS_IMPORT_ANY="@import$CSS_GAP(\"[^\"]*(\"|\$)|'[^']*('|\$)|(url|src)\\([^)\"']*(\"[^\"]*\"|'[^']*')?[^)]*(\\)|\$))"
+CSS_IMPORT_CSS="^@import$CSS_GAP($CSS_IMP_TGT_D|$CSS_IMP_TGT_S|(url|src)\\([[:space:]]*($CSS_IMP_TGT_D|$CSS_IMP_TGT_S|$CSS_IMP_TGT_U)[[:space:]]*\\))"
+CSS_IMPORTS="$TMPDIR_CHECK/css-imports.txt"
 CSS_DEC="$TMPDIR_CHECK/css-decoded.txt"
 CSS_FLAT="$TMPDIR_CHECK/css-flat.txt"
 scan_set "CSS 検査対象の探索" "src examples skills" -iname '*.css'
 CSS_FILES="$(cat "$SCAN_LIST")"
 for f in $CSS_FILES; do
+  nul_check "CSS の NUL バイト" "$f"
   decode_run "CSS のエスケープデコード" 0 1 "$f" "$CSS_DEC"
   : > "$CSS_FLAT"
   flatten_run "CSS の正規化" "$CSS_DEC" "$CSS_FLAT"
@@ -416,7 +484,127 @@ for f in $CSS_FILES; do
     echo "$f"
     fail "data: URL stylesheet found in CSS"
   fi
+
+  # @import の対象は .css で終わること (? / # 以降は許容)。対象は文字列か url( / src( 形。remote と data: は上で先に失敗する。
+  # 対象を grep -o で 1 件ずつ中間ファイルへ取り出し (閉じていない場合は行末まで)、.css で終わるものを grep -v で除外する。
+  if gr "CSS (正規化後) の @import の抽出" -oEi "$CSS_IMPORT_ANY" "$CSS_FLAT" > "$CSS_IMPORTS" \
+    && gr "CSS (正規化後) の @import の対象 (.css 以外)" -vEi "$CSS_IMPORT_CSS" "$CSS_IMPORTS" > /dev/null; then
+    echo "$f"
+    fail "non-.css @import found in CSS"
+  fi
 done
+
+# 7a. 拡張子に依らない内容判定 (HTML として解釈されるファイルの検出) の部品。
+#   ブラウザや Content-Type を付けないサーバは、拡張子が何であれ先頭が markup のファイルを HTML として解釈する
+#   (docs/x.txt、拡張子なしの examples/page、x.php …)。拡張子で HTML / CSS / XML と判るファイルと markdown
+#   (md markdown。文書が禁止 markup を例として引用するため走査しない。ブラウザも描画しない) を除く全てのファイルの
+#   先頭 1024 バイトを見て分類する。
+#   - NUL バイトと BOM のバイト (EF BB BF / FF FE / FE FF を成す 0xEF 0xBB 0xBF 0xFF 0xFE) を tr で除き
+#     (UTF-16 のページは NUL が挟まる。nul_check が後でそのファイルを拒否する。UTF-8 では 0xFF 0xFE は現れず、
+#     0xEF 0xBB 0xBF が連なるのは BOM か U+FEFF だけ)、先頭の空白 (空白 TAB CR LF FF) を awk で読み飛ばす。
+#   - <? で始まる (XML 宣言・サーバ側スクリプト。どちらも検査できない) → xml。8c で fail にする。
+#   - <! または < + ASCII 英字で始まる → html。HTML の検査対象に加わり、全ての HTML 検査と nul_check を受ける。
+#   - それ以外 (<3、本文、バイナリ等) → other。無視する。
+#   探索 (sniff_set) は scan_set と同じ形: (A) 公式ルートを find -L で、(B) リポジトリ全体をリンクを辿らず
+#   [ -f ] で絞って。(B) の prune は SNIFF_PRUNE。先頭の読み取りは dd / tr / awk を中間ファイルで繋ぎ
+#   (パイプの前段にしない)、どれかの失敗は内部エラー。awk は LC_ALL=C で、interval 式なし (BSD awk / gawk / mawk 共通)。
+#   awk の文字列はバイトか UTF-8 の文字かが実装で違うため、バイト値の比較 (BOM) は awk に持たせない。
+#   この環境の awk の方言は手元で試せないため、実ファイルの前に固定の入力で自己テストする。
+SNIFF_AWK='
+{ s = s $0 "\n" }
+END {
+  k = "other"
+  while (s != "") {
+    c = substr(s, 1, 1)
+    if (c == " " || c == "\t" || c == "\r" || c == "\n" || c == "\f") s = substr(s, 2)
+    else break
+  }
+  if (substr(s, 1, 1) == "<") {
+    c = substr(s, 2, 1)
+    if (c == "?") k = "xml"
+    else if (c != "" && (c == "!" || index("ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz", c) > 0)) k = "html"
+  }
+  print k
+}
+'
+SNIFF_HEAD="$TMPDIR_CHECK/sniff-head.bin"
+SNIFF_NONUL="$TMPDIR_CHECK/sniff-nonul.bin"
+SNIFF_OUT="$TMPDIR_CHECK/sniff-kind.txt"
+SNIFF_OFFICIAL="$TMPDIR_CHECK/sniff-official.txt"
+SNIFF_REPO="$TMPDIR_CHECK/sniff-repo.txt"
+SNIFF_LIST="$TMPDIR_CHECK/sniff-list.txt"
+SNIFF_HTML="$TMPDIR_CHECK/sniff-html.txt"
+SNIFF_XML="$TMPDIR_CHECK/sniff-xml.txt"
+HTML_LIST="$TMPDIR_CHECK/html-list.txt"
+XML_LIST="$TMPDIR_CHECK/xml-list.txt"
+SNIFF_KIND=""
+
+# sniff_kind <ファイル>: 先頭を分類し、SNIFF_KIND へ html / xml / other を入れる。
+sniff_kind() {
+  _sk_st=0
+  dd if="$1" of="$SNIFF_HEAD" bs=1024 count=1 2> "$TMPDIR_CHECK/tool.err" || _sk_st=$?
+  if [ "$_sk_st" -ne 0 ]; then
+    tool_error "markup 判定 (先頭の読み取り)" dd "$_sk_st" "$TMPDIR_CHECK/tool.err"
+  fi
+  LC_ALL=C tr -d '\000\357\273\277\377\376' < "$SNIFF_HEAD" > "$SNIFF_NONUL" 2> "$TMPDIR_CHECK/tool.err" || _sk_st=$?
+  if [ "$_sk_st" -ne 0 ]; then
+    tool_error "markup 判定 (NUL の除去)" tr "$_sk_st" "$TMPDIR_CHECK/tool.err"
+  fi
+  LC_ALL=C awk "$SNIFF_AWK" "$SNIFF_NONUL" > "$SNIFF_OUT" 2> "$TMPDIR_CHECK/tool.err" || _sk_st=$?
+  if [ "$_sk_st" -ne 0 ]; then
+    tool_error "markup 判定 (分類)" awk "$_sk_st" "$TMPDIR_CHECK/tool.err"
+  fi
+  IFS= read -r SNIFF_KIND < "$SNIFF_OUT"
+}
+
+# sniff_selftest <期待> <printf の書式>: 固定の入力 (BOM・NUL・空白・< の形) を分類して期待と比べる。
+sniff_selftest() {
+  printf "$2" > "$TMPDIR_CHECK/sniff-in.bin"
+  sniff_kind "$TMPDIR_CHECK/sniff-in.bin"
+  if [ "$SNIFF_KIND" != "$1" ]; then
+    fail "内部エラー: markup 判定の自己テストが期待と一致しません (この環境の awk では先頭の判定を正しく扱えず、検査を行えません)"
+  fi
+}
+sniff_selftest html '\357\273\277\n \t<!doctype html>'
+sniff_selftest html '<p>x'
+sniff_selftest html '\f\r\n<A'
+sniff_selftest html '\377\376<\000!\000d\000'
+sniff_selftest html '\376\377\000<\000a\000'
+sniff_selftest xml '\n<?xml version="1.0"?>'
+sniff_selftest xml '\377\376<\000?\000p\000'
+sniff_selftest other '<3 love'
+sniff_selftest other 'plain <script>'
+sniff_selftest other '\211PNG\r\n\032\n\000\000'
+sniff_selftest other ''
+
+# sniff_set <検査名> <公式ルート (空白区切り)> <除外する名前条件...>: 内容判定の対象を探し、分類して
+# html を $SNIFF_HTML、xml を $SNIFF_XML へ書く (呼び出しごとに上書き。パスは scan_set と同じ ./ なしの形)。
+sniff_set() {
+  _sn_name="$1"
+  _sn_roots="$2"
+  shift 2
+  find_run "$_sn_name (公式ルート)" -L $_sn_roots -type f ! \( "$@" \)
+  cp "$FIND_OUT" "$SNIFF_OFFICIAL"
+  find_run "$_sn_name (リポジトリ全体)" . \( -path "$SNIFF_PRUNE" \) -prune -o \
+    \( -type f -o -type l \) ! \( "$@" \) -print
+  : > "$SNIFF_REPO"
+  while IFS= read -r _sn_p; do
+    if [ -f "$_sn_p" ]; then
+      printf '%s\n' "${_sn_p#./}" >> "$SNIFF_REPO"
+    fi
+  done < "$FIND_OUT"
+  sort_union "$_sn_name" "$SNIFF_LIST" "$SNIFF_OFFICIAL" "$SNIFF_REPO"
+  : > "$SNIFF_HTML"
+  : > "$SNIFF_XML"
+  _sn_files="$(cat "$SNIFF_LIST")"
+  for _sn_f in $_sn_files; do
+    sniff_kind "$_sn_f"
+    case "$SNIFF_KIND" in
+      html) printf '%s\n' "$_sn_f" >> "$SNIFF_HTML" ;;
+      xml) printf '%s\n' "$_sn_f" >> "$SNIFF_XML" ;;
+    esac
+  done
+}
 
 # 7. remote / 実行可能 markup が存在しない (HTML — examples/ skills/ とリポジトリ全体の全 *.html / *.htm / *.shtml)
 #    相対・同一文書の form action ("#", "/login") は許可。
@@ -438,7 +626,15 @@ scan_set "HTML 検査対象の探索" "examples skills" -iname '*.html' -o -inam
 if [ ! -s "$SCAN_OFFICIAL" ]; then
   fail "official example HTML が見つかりません"
 fi
-HTML_FILES="$(cat "$SCAN_LIST")"
+# 拡張子が HTML でないファイルも、先頭が markup なら HTML として検査する (7a)。除外するのは名前で扱いが決まる拡張子
+# (HTML・CSS・XML として解釈される文書型) と markdown。XML 宣言・サーバ側スクリプトで始まるものは 8c で fail にする。
+sniff_set "markup 判定の探索" "src examples skills" \
+  -iname '*.html' -o -iname '*.htm' -o -iname '*.shtml' -o -iname '*.css' \
+  -o -iname '*.svg' -o -iname '*.svgz' -o -iname '*.xhtml' -o -iname '*.xht' \
+  -o -iname '*.xml' -o -iname '*.xsl' -o -iname '*.xslt' \
+  -o -iname '*.md' -o -iname '*.markdown'
+sort_union "HTML 検査対象の和集合" "$HTML_LIST" "$SCAN_LIST" "$SNIFF_HTML"
+HTML_FILES="$(cat "$HTML_LIST")"
 
 # 検査用の正規化コピーを 2 つ作る (デコードと 1 行化は上の共有定義)。
 #   $HTML_FLAT: 文字参照だけをデコードしたコピー。大半の HTML 検査はこれだけを読む
@@ -452,6 +648,7 @@ HTML_FLAT_CSS="$TMPDIR_CHECK/html-flat-css.txt"
 : > "$HTML_FLAT"
 : > "$HTML_FLAT_CSS"
 for f in $HTML_FILES; do
+  nul_check "HTML の NUL バイト" "$f"
   decode_run "HTML の文字参照デコード" 1 0 "$f" "$HTML_DEC"
   flatten_run "HTML の正規化" "$HTML_DEC" "$HTML_FLAT"
   decode_run "HTML の文字参照・CSS エスケープデコード" 1 1 "$f" "$HTML_DEC"
@@ -659,16 +856,51 @@ if gr "data: URL の stylesheet (rel が先)" -Ei "<link$HS+($H_ATTR)*$H_LINK_RE
   fail "data: URL stylesheet found in official examples"
 fi
 
+# 8b''. server-side include (<!--#include / <!--#exec 等) は official examples に置かない。サーバが取り込むファイルは
+#    解決できず、exec はサーバでコマンドを実行する。<!--# の直後が ASCII 英字のとき違反 (大小文字は無視)。
+#    <!-- #region -->、<!--# x -->、条件付きコメント <!--[if IE]> は許可。
+if gr "server-side include" -Ei '<!--#[a-z]' "$HTML_FLAT" > /dev/null; then
+  fail "server-side include directive found in official examples"
+fi
+
+# 8b'''. stylesheet の <link> の href は .css で終わること (? / # 以降と、引用符内の前後の空白は許容)。
+#    rel が stylesheet を空白区切りの token として含み、href を持つ <link> だけが対象 (href なしや他の rel は無視)。
+#    href が 2 つ以上ある stylesheet の <link> も違反: HTML parser は最初の href だけを使うので、どれかが .css で
+#    終わっても、最初の href が .css とは限らない (<link rel=stylesheet href="zz.txt" href="ok.css">)。
+#    nav_remote と同じ形: 開始タグを grep -o で 1 件ずつ中間ファイルへ取り出し (属性 walker で辿り、末尾の
+#    属性・/ ・> までを 1 件とする)、stylesheet のもの、href が複数のもの、href を持つものへ絞り、.css で終わるものを
+#    grep -v で除外する。属性名の位置だけを見るので data-href= は href ではない。remote と data: は上で先に失敗する。
+LINK_TAGS="$TMPDIR_CHECK/link-tags.txt"
+LINK_STYLE="$TMPDIR_CHECK/link-stylesheet.txt"
+LINK_HREF="$TMPDIR_CHECK/link-href.txt"
+H_LINK_TAIL="($H_ANAME($HW=($HW($H_QVAL|$H_UVAL))?)?)?$HS*>"
+H_LINK_HREF_ANY="href$HW=$HW[^[:space:]>]"
+H_CSS_HREF_D="\"[^\"?#]*[.]css([?#][^\"]*)?$HW\""
+H_CSS_HREF_S="'[^'?#]*[.]css([?#][^']*)?$HW'"
+H_CSS_HREF_U="([^[:space:]>\"'?#][^[:space:]>?#]*)?[.]css([?#][^[:space:]>]*)?[[:space:]>]"
+H_LINK_HREF_CSS="href$HW=$HW($H_CSS_HREF_D|$H_CSS_HREF_S|$H_CSS_HREF_U)"
+H_LINK_HREF_TWICE="href($HS+|$HW=$HW$H_QVAL$HS*|$HW=$HW$H_UVAL[[:space:]]+)($H_ATTR)*href([[:space:]/>=]|\$)"
+if gr "<link> の抽出" -oEi "<link$HS+($H_ATTR)*$H_LINK_TAIL" "$HTML_FLAT" > "$LINK_TAGS" \
+  && gr "stylesheet の <link>" -Ei "^<link$HS+($H_ATTR)*$H_LINK_REL_B" "$LINK_TAGS" > "$LINK_STYLE"; then
+  if gr "stylesheet の <link> の href の重複" -Ei "^<link$HS+($H_ATTR)*$H_LINK_HREF_TWICE" "$LINK_STYLE" > /dev/null \
+    || { gr "href を持つ stylesheet の <link>" -Ei "^<link$HS+($H_ATTR)*$H_LINK_HREF_ANY" "$LINK_STYLE" > "$LINK_HREF" \
+      && gr "stylesheet の href (.css 以外)" -vEi "^<link$HS+($H_ATTR)*$H_LINK_HREF_CSS" "$LINK_HREF" > /dev/null; }; then
+    fail "non-.css stylesheet link found in official examples"
+  fi
+fi
+
 # 8c. XML として解釈される文書型は official examples に置かない。名前空間の接頭辞・実体・処理命令が
 #    あり、ここの grep では確実に検査できない (<svg:script> や外部実体など)。.html に埋め込んだ
-#    インライン <svg> は許可し、通常どおり検査する。他の拡張子 (.md .txt .png .json 等) は対象外。
+#    インライン <svg> は許可し、通常どおり検査する。拡張子が他のファイル (.md .txt .png .json 等) は、先頭が <? のときだけ対象。
 #    examples/ skills/ だけでなくリポジトリ全体が対象 (例: examples の <iframe src="../docs/x.svg"> が読む docs/ の svg)。
 # 探索は scan_set (CSS・HTML と同じ): 名前が .svg 等のリンクも、リンク先を読むため対象にする。
+#    先頭が <? のファイル (XML 宣言・サーバ側スクリプト。拡張子は問わない。7a の内容判定) は同じ扱いにする ($SNIFF_XML)。
 scan_set "検査できない文書型の探索" "examples skills" \
   -iname '*.svg' -o -iname '*.svgz' -o -iname '*.xhtml' -o -iname '*.xht' \
   -o -iname '*.xml' -o -iname '*.xsl' -o -iname '*.xslt'
-if [ -s "$SCAN_LIST" ]; then
-  IFS= read -r UNVERIFIABLE_PATH < "$SCAN_LIST"
+sort_union "検査できない文書型の和集合" "$XML_LIST" "$SCAN_LIST" "$SNIFF_XML"
+if [ -s "$XML_LIST" ]; then
+  IFS= read -r UNVERIFIABLE_PATH < "$XML_LIST"
   fail "unverifiable document type found in official examples: $UNVERIFIABLE_PATH"
 fi
 
