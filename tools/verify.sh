@@ -116,10 +116,23 @@ fi
 #    正規表現は POSIX ERE のみを使用する (\b や \s は使わない)
 #    属性値は引用符あり ("..." / '...') でも引用符なし (href=https://... のような
 #    HTML として有効な書き方) でも検査する。
+#    タグ名・属性名は大小文字を区別しないため、HTML の grep は全て -i を付ける。
+#    タグは複数行に分けて書けるため、検査前に各ファイルを 1 行へ正規化する (下記)。
 HTML_FILES="$(find examples skills -type f -iname '*.html' 2>/dev/null || true)"
 if [ -z "$HTML_FILES" ]; then
   fail "official example HTML が見つかりません"
 fi
+
+# 検査用の正規化コピー: ファイルごとに CR/LF/TAB を空白へ置き換えて 1 行にする。
+#   これでタグが複数行に分かれていても [^>]* で区切った 1 つの正規表現が全体にマッチする。
+#   ファイルごとに 1 行 (echo で改行を足す) とし、別ファイルのタグ同士は連結しない。
+#   以降の HTML 検査は $HTML_FILES ではなくこの $HTML_FLAT を対象にする。
+HTML_FLAT="$TMPDIR_CHECK/html-flat.txt"
+: > "$HTML_FLAT"
+for f in $HTML_FILES; do
+  tr '\r\n\t' '   ' < "$f" >> "$HTML_FLAT"
+  echo >> "$HTML_FLAT"
+done
 
 # ランタイム資源タグ: script/link/img/iframe/video/audio/source/embed/object/input/form/button/base/meta
 # 属性: src/href/data/srcset/poster/action/formaction/content
@@ -127,54 +140,68 @@ fi
 RES_TAGS='script|link|img|iframe|video|audio|source|embed|object|input|form|button|base|meta'
 RES_ATTRS='src|href|data|srcset|poster|action|formaction|content'
 
-if grep -rEin "<($RES_TAGS)[^>]*[[:space:]]($RES_ATTRS)[[:space:]]*=[[:space:]]*[\"']?https?://" $HTML_FILES > /dev/null 2>&1; then
+if grep -Ei "<($RES_TAGS)[^>]*[[:space:]]($RES_ATTRS)[[:space:]]*=[[:space:]]*[\"']?https?://" "$HTML_FLAT" > /dev/null 2>&1; then
   fail "remote resource attribute found in official examples"
 fi
 
-if grep -rEin "<($RES_TAGS)[^>]*[[:space:]]($RES_ATTRS)[[:space:]]*=[[:space:]]*[\"']?//" $HTML_FILES > /dev/null 2>&1; then
+if grep -Ei "<($RES_TAGS)[^>]*[[:space:]]($RES_ATTRS)[[:space:]]*=[[:space:]]*[\"']?//" "$HTML_FLAT" > /dev/null 2>&1; then
   fail "protocol-relative resource attribute found in official examples"
 fi
 
 # meta refresh の content="0;url=https://..." (属性値が https で始まらない場合)
 # 引用符あり (閉じ引用符まで) と、引用符なし (空白か > まで) の両方を見る
-if grep -rEin '<meta[^>]*content[[:space:]]*=[[:space:]]*(["'"'"'][^"'"'"']*|[^[:space:]>]*)https?://' $HTML_FILES > /dev/null 2>&1; then
+if grep -Ei '<meta[^>]*content[[:space:]]*=[[:space:]]*(["'"'"'][^"'"'"']*|[^[:space:]>]*)https?://' "$HTML_FLAT" > /dev/null 2>&1; then
   fail "remote URL found in meta content of official examples"
 fi
 
 # inline style 内の url(https://...) / url(//...)
 # 値は引用符あり (閉じ引用符まで) でも引用符なし (空白か > まで) でもよい
-if grep -rEin 'style[[:space:]]*=[[:space:]]*(["'"'"'][^"'"'"']*|[^[:space:]>]*)url\([[:space:]]*["'"'"']?https?://' $HTML_FILES > /dev/null 2>&1; then
+if grep -Ei 'style[[:space:]]*=[[:space:]]*(["'"'"'][^"'"'"']*|[^[:space:]>]*)url\([[:space:]]*["'"'"']?https?://' "$HTML_FLAT" > /dev/null 2>&1; then
   fail "remote url() found in inline style of official examples"
 fi
 
-if grep -rEin 'style[[:space:]]*=[[:space:]]*(["'"'"'][^"'"'"']*|[^[:space:]>]*)url\([[:space:]]*["'"'"']?//' $HTML_FILES > /dev/null 2>&1; then
+if grep -Ei 'style[[:space:]]*=[[:space:]]*(["'"'"'][^"'"'"']*|[^[:space:]>]*)url\([[:space:]]*["'"'"']?//' "$HTML_FLAT" > /dev/null 2>&1; then
   fail "protocol-relative url() found in inline style of official examples"
 fi
 
-if grep -rn '<script' $HTML_FILES > /dev/null 2>&1; then
+if grep -Ei '<script' "$HTML_FLAT" > /dev/null 2>&1; then
   fail "<script> found in official examples"
 fi
 
-if grep -rn '<style' $HTML_FILES > /dev/null 2>&1; then
+if grep -Ei '<style' "$HTML_FLAT" > /dev/null 2>&1; then
   fail "<style> found in official examples"
 fi
 
-if grep -rEin 'javascript:' $HTML_FILES > /dev/null 2>&1; then
+if grep -Ei 'javascript:' "$HTML_FLAT" > /dev/null 2>&1; then
   fail "javascript: URL found in official examples"
 fi
 
 # inline event handler (on*=)
-#   引用符あり: on[a-z]+=" / on[a-z]+=' (任意の on* 名)
-#   引用符なし: 一般の on[a-z]+= は once= / one= / online= のような非handler属性や本文を
-#   誤検出するため、既知の event handler 名 (EVENT_ATTRS) に限って値の引用符を問わない
-EVENT_ATTRS='abort|afterprint|animation[a-z]*|auxclick|before[a-z]+|blur|cancel|canplay|canplaythrough|change|click|close|command|contextmenu|copy|cut|dblclick|drag[a-z]*|drop|durationchange|emptied|ended|error|focus[a-z]*|formdata|hashchange|input|invalid|key[a-z]+|languagechange|load[a-z]*|message[a-z]*|mouse[a-z]+|offline|online|page[a-z]+|paste|pause|play|playing|pointer[a-z]+|popstate|progress|ratechange|reset|resize|scroll[a-z]*|seeked|seeking|select[a-z]*|slotchange|stalled|storage|submit|suspend|timeupdate|toggle|touch[a-z]+|transition[a-z]+|unload|volumechange|waiting|wheel'
-if grep -rEn "[[:space:]]on[a-z]+=[\"']|[[:space:]]on($EVENT_ATTRS)[[:space:]]*=" $HTML_FILES > /dev/null 2>&1; then
+#   (a) 値が引用符あり: on[a-z]+ = " / ' はどこに現れても検出する (任意の on* 名・大小文字無視)
+#   (b) 値が引用符なし: 一般の on[a-z]+= は once= / one= / online= のような非handler属性や
+#       本文・属性値の中の文字列と区別できないため、開始タグの「属性位置」にある場合だけ検出する。
+#       <タグ名 (属性 (= (値))?)* on[a-z]+ = の形で、整形式の属性を 1 つずつ辿る。
+#       値は "..." / '...' / 引用符なし (空白・> ・引用符を含まない) のいずれか。
+#       引用符あり値の中身は 1 つの値として読み飛ばすため、title="set onwards=5" の
+#       ような属性値の中の文字列は属性として扱われず、本文 (> のあと) も対象外。
+#       handler 名の一覧は持たない (onsecuritypolicyviolation= 等も検出する)。
+#   区切りは空白と / (HTML は <a/onclick=x> も属性区切りとして扱う)。
+#   引用符あり値の直後は区切りなしで次の属性が続いてよい (class="x"onclick=x)。
+HS='[[:space:]/]'
+HW='[[:space:]]*'
+H_ANAME="[^[:space:]/>=\"']+"
+H_QVAL="(\"[^\"]*\"|'[^']*')"
+H_UVAL="[^[:space:]>\"']+"
+H_ATTR="$H_ANAME($HS+|$HW=$HW$H_QVAL$HS*|$HW=$HW$H_UVAL$HS+)"
+if grep -Ei "[[:space:]/\"']on[a-z]+$HW=$HW[\"']" "$HTML_FLAT" > /dev/null 2>&1 \
+  || grep -Ei "<[a-z][^[:space:]/>]*$HS+($H_ATTR)*on[a-z]+$HW=" "$HTML_FLAT" > /dev/null 2>&1; then
   fail "inline event handler (on*=) found in official examples"
 fi
 
 # 8. ネイティブ要素の div 再実装が存在しない (単一・二重引用符・引用符なし)
 #    引用符なしの値は空白か > で終わる button だけ (role=buttons は対象外)
-if grep -rEn '<(div|span)[^>]*(role[[:space:]]*=[[:space:]]*["'"'"']button["'"'"']|[[:space:]]role[[:space:]]*=[[:space:]]*button([[:space:]>]|$))' $HTML_FILES > /dev/null 2>&1; then
+#    大小文字は区別しない (<DIV ROLE=BUTTON>)。タグは正規化コピーで複数行も検査する。
+if grep -Ei '<(div|span)[^>]*(role[[:space:]]*=[[:space:]]*["'"'"']button["'"'"']|[[:space:]]role[[:space:]]*=[[:space:]]*button([[:space:]>]|$))' "$HTML_FLAT" > /dev/null 2>&1; then
   fail 'role="button" reimplementation found in official examples'
 fi
 
