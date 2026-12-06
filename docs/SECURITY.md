@@ -83,17 +83,21 @@ onclick / onload / onerror 等のインラインイベントハンドラ (任意
   onsecuritypolicyviolation=x 等) は開始タグの属性位置にあるものを検出する。属性値や本文中の文字列は対象外)
 javascript: URL
 remote form action / button formaction (https?:// および protocol-relative //host)
-remote resource attributes on script/link/img/iframe/video/audio/source/embed/object/
-  input/form/button/base/meta (src/href/data/srcset/poster/action/formaction/content の
-  http(s):// と //host。値の引用符あり・なしの両方。属性は開始タグ内で 1 つずつ辿って判定するため、
-  引用符あり値の中の >、/ による属性区切り、区切りなしで続く属性 (alt="x"src=...) も見逃さない)。
-  通常の <a href="https://..."> はランタイム資源とみなさない
-meta refresh の remote URL (引用符あり・なし)
+remote resource attributes (任意の開始タグの src/srcset/imagesrcset/data/poster/action/formaction/
+  background/ping/href/xlink:href の http(s):// と //host。値の引用符あり・なしの両方を検査し、
+  引用符内の先頭の空白は無視する。srcset / imagesrcset は各候補の先頭、ping は空白区切りの各 token の
+  先頭が対象で、値の途中の URL 文字列 (クエリ文字列・data: URI) は対象外。属性は開始タグ内で
+  1 つずつ辿って判定するため、引用符あり値の中の >、/ による属性区切り、
+  区切りなしで続く属性 (alt="x"src=...) も見逃さない)。
+  <a> / <area> の href / xlink:href (遷移リンク) はランタイム資源とみなさない
+meta の content の remote URL (http(s)://。引用符あり・なし) と、
+  meta refresh 形式 (0;url=//host/ や 0;//host/) の protocol-relative な遷移先
 inline style の url() による http(s):// および // 参照 (引用符あり・なし)
 remote CSS @import / url() (http(s):// および //。大小文字無視。data: URI は対象外)
 node_modules / package manager lock files
 install hooks / third-party dependencies (package.json がある場合)
-div/span + role=button (単一・二重引用符、引用符なし) によるネイティブ要素の再実装
+div/span + role=button (role="button link" のような空白区切りの token のいずれか。
+  単一・二重引用符、引用符なし) によるネイティブ要素の再実装
 コミット済み dist/nativum.css と src/ の整合性 (一時ディレクトリへ build して cmp。
   dist/ は上書きしない)
 dist/SHA256SUMS の整合性

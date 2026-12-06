@@ -155,23 +155,59 @@ H_QVAL="(\"[^\"]*\"|'[^']*')"
 H_UVAL="[^[:space:]>\"'][^[:space:]>]*"
 H_ATTR="$H_ANAME($HS+|$HW=$HW$H_QVAL$HS*|$HW=$HW$H_UVAL[[:space:]]+)"
 
-# ランタイム資源タグ: script/link/img/iframe/video/audio/source/embed/object/input/form/button/base/meta
-# 属性: src/href/data/srcset/poster/action/formaction/content
-# 値の先頭の引用符は任意 (["']?)。引用符なしの値 (src=//host/x.png) も検出する。
-RES_TAGS='script|link|img|iframe|video|audio|source|embed|object|input|form|button|base|meta'
-RES_ATTRS='src|href|data|srcset|poster|action|formaction|content'
+# URL の先頭形: remote は http(s)://、protocol-relative は // (大小文字は grep -i が無視する)
+H_URL_R='https?://'
+H_URL_P='//'
 
-if grep -Ei "<($RES_TAGS)$HS+($H_ATTR)*($RES_ATTRS)$HW=$HW[\"']?https?://" "$HTML_FLAT" > /dev/null 2>&1; then
+# ランタイム資源属性は要素名で絞らず、どの開始タグでも検査する (<track src> / <a ping> /
+# <body background> / SVG <image href> のような固定リスト外の要素も見逃さない)。
+#   単一 URL 属性: src data poster action formaction background
+#     値の先頭 (引用符の内側の空白は許可。ブラウザは先頭の空白を除去する) に URL があれば違反。
+#   srcset / imagesrcset: 「候補」の先頭 = 値の先頭、またはカンマの直後 (空白は任意) が URL なら違反。
+#     URL 内のカンマ (data:...;base64,//8A や ?a=1,//x) は候補の区切りではない。
+#     そこで区切りは「カンマ+空白」か「空白で区切られた descriptor (1x / 100w) の直後のカンマ」
+#     (srcset="a.png 1x,//host/x.png 2x") に限る。引用符なし値は空白を含められず 1 つの URL なので
+#     先頭だけを見る。引用符あり値は閉じ引用符を越えないよう "[^"]*" / '[^']*' の中で探す。
+#   ping: 空白区切りの各 token の先頭が URL なら違反 (ping="/local //host/p")。
+# 値の途中に現れる http(s):// や // (クエリ文字列・data: URI) は URL の先頭ではないので対象外。
+res_any_re() {
+  _u="$1"
+  _first="[\"']?$HW$_u"
+  _cand_d="\"[^\"]*(,[[:space:]]+|[[:space:]][^[:space:],\"]*,)$HW$_u"
+  _cand_s="'[^']*(,[[:space:]]+|[[:space:]][^[:space:],']*,)$HW$_u"
+  _ping_d="\"[^\"]*[[:space:]]$_u"
+  _ping_s="'[^']*[[:space:]]$_u"
+  printf '%s' "<[a-z][^[:space:]/>]*$HS+($H_ATTR)*((src|data|poster|action|formaction|background)$HW=$HW$_first|(srcset|imagesrcset)$HW=$HW($_first|$_cand_d|$_cand_s)|ping$HW=$HW($_first|$_ping_d|$_ping_s))"
+}
+
+# href / xlink:href は <a> と <area> の遷移リンクだけ remote を許可する (通常の
+# <a href="https://..."> はランタイム資源ではない)。ERE には「a / area 以外」を書けないので、
+# grep -o で一致した開始タグの断片を取り出し、<a / <area で始まるものを grep -v で除外する。
+# (href を含む正規表現は ping 等の他属性を持たないため、a の別属性が除外に巻き込まれない)
+res_nav_re() {
+  printf '%s' "<[a-z][^[:space:]/>]*$HS+($H_ATTR)*(href|xlink:href)$HW=$HW[\"']?$HW$1"
+}
+H_NAV_OK='^<(a|area)([[:space:]/]|$)'
+
+if grep -Ei "$(res_any_re "$H_URL_R")" "$HTML_FLAT" > /dev/null 2>&1 \
+  || grep -oEi "$(res_nav_re "$H_URL_R")" "$HTML_FLAT" 2> /dev/null | grep -vEi "$H_NAV_OK" > /dev/null; then
   fail "remote resource attribute found in official examples"
 fi
 
-if grep -Ei "<($RES_TAGS)$HS+($H_ATTR)*($RES_ATTRS)$HW=$HW[\"']?//" "$HTML_FLAT" > /dev/null 2>&1; then
+if grep -Ei "$(res_any_re "$H_URL_P")" "$HTML_FLAT" > /dev/null 2>&1 \
+  || grep -oEi "$(res_nav_re "$H_URL_P")" "$HTML_FLAT" 2> /dev/null | grep -vEi "$H_NAV_OK" > /dev/null; then
   fail "protocol-relative resource attribute found in official examples"
 fi
 
-# meta refresh の content="0;url=https://..." (属性値が https で始まらない場合)
-# 引用符あり (閉じ引用符まで) と、引用符なし (空白か > まで) の両方を見る
-if grep -Ei "<meta$HS+($H_ATTR)*content$HW=$HW(\"[^\"]*|'[^']*|[^[:space:]>]*)https?://" "$HTML_FLAT" > /dev/null 2>&1; then
+# <meta content> (content は meta 専用の属性。他の要素では検査しない)
+#   (a) 値の中のどこかに http(s)://: 引用符あり (閉じ引用符まで) と、引用符なし (空白か > まで) の両方
+#   (b) meta refresh の protocol-relative な遷移先: 値の先頭が refresh 形式
+#       (秒数 + 区切り [; , 空白] + 任意の url= + 任意の引用符) で、その直後が //。
+#       http-equiv の有無や属性の順序に依存せず、値の先頭に refresh 形式を要求することで
+#       content="Compare A // B" や scheme://host のような通常の文章は対象にしない。
+H_META="<meta$HS+($H_ATTR)*content$HW=$HW"
+if grep -Ei "$H_META(\"[^\"]*|'[^']*|[^[:space:]>]*)https?://" "$HTML_FLAT" > /dev/null 2>&1 \
+  || grep -Ei "$H_META[\"']?$HW[0-9.]+[[:space:];,]+(url$HW=$HW)?[\"']?$HW//" "$HTML_FLAT" > /dev/null 2>&1; then
   fail "remote URL found in meta content of official examples"
 fi
 
@@ -209,11 +245,13 @@ if grep -Ei "[[:space:]/\"']on[a-z]+$HW=$HW[\"']" "$HTML_FLAT" > /dev/null 2>&1 
 fi
 
 # 8. ネイティブ要素の div 再実装が存在しない (単一・二重引用符・引用符なし)
-#    引用符なしの値は空白か > で終わる button だけ (role=buttons は対象外)
+#    role は空白区切りの token list なので、いずれかの token が button なら違反
+#    (role="button link" / role='presentation button')。引用符なしの値は空白を含められないため
+#    空白か > で終わる button だけ (role=buttons は対象外)。
 #    大小文字は区別しない (<DIV ROLE=BUTTON>)。タグは正規化コピーで複数行も検査する。
 #    role は属性 walker で属性名として到達するため、data-role="button" や title 内の
 #    role=button は対象外。
-if grep -Ei "<(div|span)$HS+($H_ATTR)*role$HW=$HW(\"button\"|'button'|button([[:space:]>]|\$))" "$HTML_FLAT" > /dev/null 2>&1; then
+if grep -Ei "<(div|span)$HS+($H_ATTR)*role$HW=$HW(\"([^\"]*[[:space:]])?button([[:space:]][^\"]*)?\"|'([^']*[[:space:]])?button([[:space:]][^']*)?'|button([[:space:]>]|\$))" "$HTML_FLAT" > /dev/null 2>&1; then
   fail 'role="button" reimplementation found in official examples'
 fi
 
