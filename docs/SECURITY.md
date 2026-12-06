@@ -114,9 +114,17 @@ srcdoc 属性 (任意の要素) と、iframe / frame / object / embed の src / 
   <link>。? / # 以降と引用符内の前後の空白は許容。属性の順序は問わない。href なしや他の rel は許可。
   HTML は最初の href だけを使うため、href が 2 つ以上ある stylesheet の <link> も失敗)
 server-side include (<!--# の直後が英字: <!--#include / <!--#exec 等。<!-- #region --> や <!--[if IE]> は許可)
+server-side template tag (HTML の正規化コピー上のリテラルの <? と <%: <?php … ?> / <?= … ?> / <% … %>。コード例の &lt;?php は
+  < がデコードされないので許可。.html が <?xml 宣言で始まる場合も失敗する) と、HTML の検査対象の生のテキストの {{ と {%
+  (Liquid / Jinja / Twig / Go 等のテンプレート。markdown は対象外。&#123;&#123; は許可)
 拡張子が HTML / CSS / XML 文書型 / markdown 以外のファイル (.txt .php 拡張子なし等) の先頭が markup のとき
   (先頭の BOM・空白を除き、<! または < + 英字なら HTML として上の検査を受け、<? なら検査できない文書型として失敗)
-NUL バイトを含む HTML / CSS (UTF-16 等で保存されたファイルは grep では検査できない)
+NUL バイトを含む HTML / CSS / markdown (UTF-16 等で保存されたファイルは grep では検査できない)
+markdown (*.md *.markdown。examples/ skills/ とリポジトリ全体): コードの外の raw HTML (コメント・<? ・</ を含む) は
+  autolink (<https://…> と <user@example.com>) を除いて失敗する (raw HTML found in markdown)。コードと認識できた部分
+  (fenced code block と、同じ行で開いて閉じる inline code span) を除いた全体が、上の HTML の検査 (画像と destination
+  の合成行 <img src> / <a href> を含む) と <? / <% の検査を受ける (生の HTML を通す renderer が <script> や
+  <img src=https://…> を描画時に生きた markup にし、link の <a href="…"> の " が開いたままの属性値を閉じるため)
 XML として解釈される文書型 (examples/ と skills/ に加え、リポジトリ全体の *.svg *.svgz *.xhtml *.xht *.xml *.xsl *.xslt と、
   拡張子を問わず先頭が <? のファイル。名前空間の接頭辞・実体・処理命令・サーバ側スクリプトを grep では確実に
   検査できないため置けない。.html に埋め込んだ inline <svg> は許可し、通常どおり検査する)
@@ -139,7 +147,16 @@ dist/SHA256SUMS の整合性
 
 検査対象の HTML (`*.html` / `*.htm` / `*.shtml`)・CSS (`*.css`)・XML として解釈される文書型のファイルは、公式ディレクトリ（HTML と文書型は `examples/` / `skills/`、CSS は `src/` / `examples/` / `skills/`。配下のシンボリックリンクは辿る）と、リポジトリ全体（`.git` を除く。ローカルでは `.direnv` / `.opencode` も除く。リンクは辿らず、名前が一致するリンクはリンク先を読む。リンク切れとディレクトリへのリンクは対象外）の和集合である。`docs/` や、`examples/` のページが参照する別ディレクトリの HTML / CSS / SVG も含む。公式ディレクトリに HTML が 1 件も無ければ失敗する。
 
-拡張子がこれら以外 (かつ markdown でない) のファイルも、先頭 1024 バイト (NUL と BOM のバイトを除き、先頭の空白は読み飛ばす) が `<!` または `<` + ASCII 英字なら HTML として、`<?` なら検査できない文書型として扱う。ブラウザや Content-Type を付けないサーバは、拡張子に関係なく先頭が markup のファイルを HTML として解釈するため。`<3` で始まるものや普通の文章、バイナリは無視する。対象は公式ディレクトリ (`src/` / `examples/` / `skills/`。リンクは辿る) とリポジトリ全体 (リンクは辿らない) の和集合で、リポジトリ全体の走査はローカルでは先頭が `.` の最上位エントリ (`.omp/` や `.playwright-mcp/` 等のツール状態) を除く。markdown (`*.md` / `*.markdown`) は、文書が禁止 markup を例として引用し、ブラウザも描画しないため、検査も内容判定もしない。
+拡張子がこれら以外 (かつ markdown でない) のファイルも、先頭 1024 バイト (NUL と BOM のバイトを除き、先頭の空白は読み飛ばす) が `<!` または `<` + ASCII 英字なら HTML として、`<?` なら検査できない文書型として扱う。ブラウザや Content-Type を付けないサーバは、拡張子に関係なく先頭が markup のファイルを HTML として解釈するため。`<3` で始まるものや普通の文章、バイナリは無視する。対象は公式ディレクトリ (`src/` / `examples/` / `skills/`。リンクは辿る) とリポジトリ全体 (リンクは辿らない) の和集合で、リポジトリ全体の走査はローカルでは先頭が `.` の最上位エントリ (`.omp/` や `.playwright-mcp/` 等のツール状態) を除く。markdown (`*.md` / `*.markdown`) は内容判定の対象外で、次の方法で別に検査する。
+
+**markdown**: CommonMark の renderer は生の HTML をそのまま通し、link が出力する `<a href="...">` の `"` は、生の HTML が開いたまま残した属性値を閉じうる。そこで markdown には **raw HTML (コメントを含む) をコードの外に置かせない**。対象は公式ディレクトリ (`examples/` / `skills/`。リンクは辿る) とリポジトリ全体 (リンクは辿らない。除外は内容判定と同じで、ローカルでは先頭が `.` の最上位エントリ、厳格モードでは `.git` だけ) の和集合である。モデルは CommonMark + GFM (表と bare autolink) で、kramdown や MDX 等の方言は扱わない。文書は禁止 markup をコードとして引用するので、**コードと認識できた部分を空白に置き換えたコピー**を検査する。認識は一方向で、生きた markup でありうるテキストは除去しない。コードと認識できない引用は失敗するので、文書の側を書き換える。
+
+- raw HTML の検査: 空白にした後の各行 (fence として空白にした行を除く) で、`<` の直後が ASCII 英字・`/`・`!`・`?` のものは、autolink (`<https://...>` や `<user@example.com>`) でなければ `raw HTML found in markdown` で失敗する。`x<y`、`Vec<T>`、`<path>` もコードの外にあれば失敗する (コードに入れる)
+- コードとして認識する: fenced code block (行頭 0〜3 個の空白で、バッククォートまたは `~` を 3 個以上並べて開く。閉じは、同じ文字を開き以上並べた行で、字下げは 0〜3 個、開きの字下げが 2〜3 個ならそれ以上) と、同じ行で開いて閉じる inline code span (n 個の連続するバッククォートで開き、同じ行の次の、ちょうど n 個の連続で閉じる)
+- 段落の残りで認識をやめる: 同じ行に閉じのない、または直前にバックスラッシュのあるバッククォート、link の destination / label (`](` から `)`、`][` から `]`) の中のバッククォート、bare URL (`://` や `www.` を含む語) の直後のバッククォート、表 (`-` `:` `|` と空白だけの行がある段落) でエスケープされていない `|` を越える span
+- ファイルの残りで認識をやめる: block quote や list marker の後ろの fence、TAB や 4 個以上の空白で始まる fence、info string にバッククォートのある fence、front matter の中の fence、別の字下げにある閉じに見える行、字下げ 2〜3 個の fence の内側で字下げが浅い行、UTF-8 BOM、行の途中の CR (raw HTML の検査と画像は止まらない)
+- 画像と destination: markdown の画像 (`![` を含む段落の `](` の宛先と、画像のあるファイルの `[ref]: 宛先`) を `<img src>` として検査する。宛先がバックスラッシュを含む `](` と `[ref]:` は、バックスラッシュを除いた `<a href>` としても検査する (CommonMark は宛先のバックスラッシュを外すので、`javascript\:` は `javascript:` の href になる。remote の `<a href>` は許可のまま)
+- 過検出になりうるもの: スペースなしの `x<y`、バックスラッシュで書いたタグ (`\<tag>`)、コードの外のジェネリクス (`Vec<T>`) や `<placeholder>`、山括弧で囲んだ link の宛先 (`[x](<my file.md>)`。山括弧なしで書き、空白は `%20` にする)、画像と同じ段落の remote link、`[![a](b.png)](https://...)`、画像のあるファイルの remote の参照定義、次の行へ続く inline code span
 
 **厳格モード**: 環境変数 `GITHUB_ACTIONS` が `true` のとき (GitHub Actions は常に設定する。`CI` は見ない: エージェントのシェル等も `CI=true` を export するため、`CI=true` だけでは厳格モードにならない)、`verify.sh` は全ての探索で `.git` だけを除外し、`.direnv` / `.opencode` や先頭が `.` のディレクトリも検査する (`.git/` 以下のパスは git が保存できず、リポジトリ経由では内容が届かないため常に除外する)。GitHub Actions の checkout は追跡対象のファイルだけなので、これらのディレクトリにもリポジトリの内容しかない。ローカルでは `.direnv` / `.opencode` にツールの実行時ファイル (`package-lock.json`、`node_modules/`、nix-direnv のリンク) が入るため除外する。厳格モードの検査をローカルで再現するには、新しい clone で `GITHUB_ACTIONS=true ./tools/verify.sh` を実行する (作業ツリーに ignore 済みのツールファイルがあると失敗しうる)。
 
@@ -149,9 +166,9 @@ CSS のエスケープ (`url(\68ttps://...)`、`@\69mport`、`\75rl(`) は、CSS
 
 過検出になりうるもの: `<b>` 等で始まる `.txt` は HTML として扱われ (`<script` を含めば失敗する)、別のコメントの中に引用した `<!--#include` や、空の `href=""` を持つ stylesheet の `<link>`、値の末尾が `/` の引用符なし `href=x.css/` も失敗する。
 
-検査に使う `grep` / `find` / `sort` / `awk` / `tr` / `dd` / `cmp` 自体がエラーで終了した場合は、「違反なし」とはみなさず、違反とは別の内部エラー (`VERIFY FAIL: 内部エラー: ...`) として失敗する。文字参照と CSS エスケープのデコード、および先頭の内容判定は、実行時に固定の入力で自己テストし、使用中の `awk` で期待どおりに動かなければ同様に失敗する。
+検査に使う `grep` / `find` / `sort` / `awk` / `tr` / `dd` / `cmp` 自体がエラーで終了した場合は、「違反なし」とはみなさず、違反とは別の内部エラー (`VERIFY FAIL: 内部エラー: ...`) として失敗する。文字参照と CSS エスケープのデコード、先頭の内容判定、markdown のコード除去は、実行時に固定の入力で自己テストし、使用中の `awk` で期待どおりに動かなければ同様に失敗する。
 
-**制約の正直な範囲**: このスクリプトはNativum Coreと公式exampleの静的解析であり、「実行時に全く通信しない」ことの証明ではない。検査は、公式ディレクトリとリポジトリ全体 (`.git` を除く。ローカルでは `.direnv` / `.opencode` も除く) の CSS (`*.css`)・HTML (`*.html` / `*.htm` / `*.shtml`)・XML として解釈される文書型と、先頭が markup のファイル (拡張子は問わない。ローカルでは先頭が `.` の最上位ディレクトリは対象外) に対するもの (公式ディレクトリ配下のシンボリックリンクは辿る。リポジトリ全体の走査はリンクを辿らない) で、次は対象外である: `.git/` 配下、ローカルモードでの `.direnv` / `.opencode` と先頭が `.` の最上位ディレクトリ (GitHub Actions の厳格モードは検査する)、markdown (生の HTML を含む)、先頭が markup でない HTML / CSS を置いたファイル (散文のあとに `<script>` が続く `.txt`、`<` で始まらない UTF-16 の文書等。先頭だけで判定するため)、`.html` の中のサーバ側テンプレート (`<?php … ?>` や `<% … %>`。SSI の `<!--#` を除く)、`/vendor/x.css` のようなサーバ絶対パスで参照されるリポジトリ外のファイル、`url()` / `src()` / `image-set()` / `image()` / `cross-fade()` / `@import` 以外で文字列の URL を取る CSS 関数、`tools/verify.sh` 自体の実行環境（POSIX shell等）の健全性。`VERIFY OK` は上記の静的検査を通過したことであり、Security Contract 全体の実行時証明ではない。
+**制約の正直な範囲**: このスクリプトはNativum Coreと公式exampleの静的解析であり、「実行時に全く通信しない」ことの証明ではない。検査は、公式ディレクトリとリポジトリ全体 (`.git` を除く。ローカルでは `.direnv` / `.opencode` も除く) の CSS (`*.css`)・HTML (`*.html` / `*.htm` / `*.shtml`)・XML として解釈される文書型・markdown (コードと認識できた部分を除く) と、先頭が markup のファイル (拡張子は問わない。ローカルでは先頭が `.` の最上位ディレクトリは対象外) に対するもの (公式ディレクトリ配下のシンボリックリンクは辿る。リポジトリ全体の走査はリンクを辿らない) で、次は対象外である: `.git/` 配下、ローカルモードでの `.direnv` / `.opencode` と先頭が `.` の最上位ディレクトリ (GitHub Actions の厳格モードは検査する)、CommonMark + GFM 以外の markdown の方言 (kramdown、MDX 等) と、markdown の中の `{{` / `{%`、先頭が markup でない HTML / CSS を置いたファイル (散文のあとに `<script>` が続く `.txt`、`<` で始まらない UTF-16 の文書等。先頭だけで判定するため)、`/vendor/x.css` のようなサーバ絶対パスで参照されるリポジトリ外のファイル、`url()` / `src()` / `image-set()` / `image()` / `cross-fade()` / `@import` 以外で文字列の URL を取る CSS 関数、`tools/verify.sh` 自体の実行環境（POSIX shell等）の健全性。`VERIFY OK` は上記の静的検査を通過したことであり、Security Contract 全体の実行時証明ではない。
 
 CIでは以下を実行する:
 
