@@ -167,6 +167,8 @@ fi
 #    タグ内の属性は [^>]* ではなく、属性を 1 つずつ辿る共通 walker (下記 H_*) で
 #    到達する。引用符あり値の中の > (alt="a>b") や、属性区切りの / (<img/src=...>)、
 #    値の直後に区切りなしで続く属性 (alt="x"src=...) があっても取りこぼさない。
+#    属性値の文字参照 (href="&#104;ttps://…") は検査前にデコードする。URL パーサが削除するタブ・改行
+#    (href="ht<改行>tps://…") は、正規化コピー上のマーカーとして URL の形の検査が許容する (下記)。
 # find_run が $FIND_OUT に出力した一覧を使う ($( ) の中では fail が効かないため helper は外で呼ぶ)。
 # 一覧は引き続き未クォートで反復する (ファイル名に空白を含めない前提)。
 find_run "HTML 検査対象の探索" examples skills -type f -iname '*.html'
@@ -175,14 +177,86 @@ if [ ! -s "$FIND_OUT" ]; then
 fi
 HTML_FILES="$(cat "$FIND_OUT")"
 
-# 検査用の正規化コピー: ファイルごとに CR/LF/TAB を空白へ置き換えて 1 行にする。
-#   これでタグが複数行に分かれていても 1 つの正規表現が全体にマッチする。
+# 文字参照のデコード: ブラウザは属性値の文字参照 (href="&#104;ttps://…") を展開してから URL として扱う。
+#   そこで正規化の前に、デコードしたコピーを 1 回だけ作る (元ファイルは変更しない)。
+#   - デコードするのは数値参照 (10 進 &#NNN / 16 進 &#xHH・&#XHH。; は省略可、先頭の 0 は任意個、
+#     桁は最長一致なので &#1045; は &#104 + 5 ではない) と、ASCII 記号を表す名前付き参照
+#     (; 必須、大小文字を区別する) だけ。
+#   - 対象は符号位置 1〜126 のみ。マークアップに意味のある & < > " ' は数値でも名前 (&amp; &lt; 等) でも
+#     デコードしない。コード例の &lt;script src="https://…"&gt; は文字列のまま無害に残り、引用符あり値の
+#     境界も動かない。127 以上・0・不正な参照 (&#; / 未知の名前) も元のまま。処理は 1 回だけ
+#     (&amp;#104; は &#104; のまま)。
+#   - 1〜31 (タブ・LF・CR 等の制御文字) の参照は TAB 1 文字にする。下の正規化で生のタブ・改行と
+#     同じマーカーになる。
+#   awk は LC_ALL=C (バイト単位。多バイト文字はそのまま通す) で、BSD awk / gawk / mawk のどれでも同じ
+#   結果になる機能だけで書く (interval 式・strtonum・gensub・\x エスケープは使わない)。
+DECODE_AWK='
+BEGIN {
+  n = split("Tab:9 NewLine:10 excl:33 num:35 dollar:36 percnt:37 lpar:40 rpar:41 ast:42 midast:42 plus:43 comma:44 period:46 sol:47 colon:58 semi:59 equals:61 quest:63 commat:64 lsqb:91 lbrack:91 bsol:92 rsqb:93 rbrack:93 Hat:94 lowbar:95 UnderBar:95 grave:96 DiacriticalGrave:96 lcub:123 lbrace:123 verbar:124 vert:124 VerticalLine:124 rcub:125 rbrace:125", P, " ")
+  for (i = 1; i <= n; i++) { split(P[i], kv, ":"); N[kv[1]] = kv[2] + 0 }
+}
+{
+  s = $0; o = ""
+  while ((p = index(s, "&")) > 0) {
+    o = o substr(s, 1, p - 1); s = substr(s, p); v = -1
+    if (match(s, /^&#[0-9]+;?/)) {
+      t = substr(s, 1, RLENGTH); v = 0
+      for (i = 3; i <= length(t); i++) { c = substr(t, i, 1); if (c == ";") break; v = v * 10 + c; if (v > 1000) v = 1000 }
+    } else if (match(s, /^&#[xX][0-9a-fA-F]+;?/)) {
+      t = substr(s, 1, RLENGTH); v = 0
+      for (i = 4; i <= length(t); i++) { c = substr(t, i, 1); if (c == ";") break; v = v * 16 + index("0123456789abcdef", tolower(c)) - 1; if (v > 1000) v = 1000 }
+    } else if (match(s, /^&[A-Za-z]+;/)) {
+      t = substr(s, 1, RLENGTH); k = substr(t, 2, RLENGTH - 2)
+      if (k in N) v = N[k]
+    } else t = "&"
+    if (v >= 1 && v <= 126 && v != 34 && v != 38 && v != 39 && v != 60 && v != 62) {
+      if (v < 32) o = o "\t"; else o = o sprintf("%c", v)
+    } else o = o t
+    s = substr(s, length(t) + 1)
+  }
+  print o s
+}
+'
+
+# decode_run <検査名> <入力> <出力>: DECODE_AWK で入力をデコードして出力へ書く。awk の失敗は内部エラー
+# (デコードされていないファイルを黙って検査しない)。パイプの途中に置かないため終了状態を直接見られる。
+decode_run() {
+  _dr_st=0
+  LC_ALL=C awk "$DECODE_AWK" "$2" > "$3" 2> "$TMPDIR_CHECK/tool.err" || _dr_st=$?
+  if [ "$_dr_st" -ne 0 ]; then
+    tool_error "$1" awk "$_dr_st" "$TMPDIR_CHECK/tool.err"
+  fi
+}
+
+# 自己テスト: この環境の awk の方言は手元で試せないため、実ファイルをデコードする前に固定の入力を
+# デコードして期待と比べる (10 進・16 進の x / X・; なし・先頭の 0・名前付き・制御文字・
+# デコードしない & < > " ' と範囲外・不正な参照)。一致しなければ検査を続けない。
+printf '%s\n' 'a&#104;&#x68;&#X48;&#00065;&#104z&colon;&#1;&amp;&#38;&lt;&#60;&gt;&#62;&quot;&#34;&apos;&#39;&#1045;&#0;&bogus;&#;' > "$TMPDIR_CHECK/decode-in.txt"
+printf 'ahhHAhz:\t&amp;&#38;&lt;&#60;&gt;&#62;&quot;&#34;&apos;&#39;&#1045;&#0;&bogus;&#;\n' > "$TMPDIR_CHECK/decode-want.txt"
+decode_run "文字参照デコードの自己テスト" "$TMPDIR_CHECK/decode-in.txt" "$TMPDIR_CHECK/decode-got.txt"
+if ! cmp -s "$TMPDIR_CHECK/decode-want.txt" "$TMPDIR_CHECK/decode-got.txt"; then
+  fail "内部エラー: 文字参照デコードの自己テストが期待と一致しません (この環境の awk では HTML の文字参照を正しく扱えず、検査を行えません)"
+fi
+
+# 検査用の正規化コピー: デコード後のテキストをファイルごとに 1 行へする。
+#   生の FF (0x0C) は空白へ、CR / LF / TAB は FF (マーカー) へ置き換える。
+#   - HTML tokenizer では FF も CR / LF / TAB も空白なので、タグが複数行に分かれていても 1 つの
+#     正規表現が全体にマッチする ([[:space:]] は FF を含む)。属性 walker はそのまま使える。
+#   - URL パーサは URL 中のタブ・改行を削除する (href="ht<改行>tps://host/" は https://host/ になる)
+#     が、FF は削除しない。そのためマーカーと、元からの空白・FF を区別できる。URL の先頭形・scheme を
+#     見る検査はマーカーを 0 個以上許容し (下記 FFR)、実際の空白は許容しない。
 #   ファイルごとに 1 行 (echo で改行を足す) とし、別ファイルのタグ同士は連結しない。
 #   以降の HTML 検査は $HTML_FILES ではなくこの $HTML_FLAT を対象にする。
+HTML_DEC="$TMPDIR_CHECK/html-decoded.txt"
 HTML_FLAT="$TMPDIR_CHECK/html-flat.txt"
 : > "$HTML_FLAT"
 for f in $HTML_FILES; do
-  tr '\r\n\t' '   ' < "$f" >> "$HTML_FLAT"
+  decode_run "HTML の文字参照デコード" "$f" "$HTML_DEC"
+  _nr_st=0
+  tr '\f\r\n\t' ' \f\f\f' < "$HTML_DEC" >> "$HTML_FLAT" 2> "$TMPDIR_CHECK/tool.err" || _nr_st=$?
+  if [ "$_nr_st" -ne 0 ]; then
+    tool_error "HTML の正規化" tr "$_nr_st" "$TMPDIR_CHECK/tool.err"
+  fi
   echo >> "$HTML_FLAT"
 done
 
@@ -204,20 +278,55 @@ H_QVAL="(\"[^\"]*\"|'[^']*')"
 H_UVAL="[^[:space:]>\"'][^[:space:]>]*"
 H_ATTR="$H_ANAME($HS+|$HW=$HW$H_QVAL$HS*|$HW=$HW$H_UVAL[[:space:]]+)"
 
-# URL の先頭形: remote は http(s)://、protocol-relative は // (大小文字は grep -i が無視する)
-H_URL_R='https?://'
-H_URL_P='//'
+# URL の先頭形 (大小文字は grep -i が無視する)。URL パーサが正規化する書き方を含める。
+#   FFR: マーカー (上記の FF) の 0 個以上。ff_lit はリテラルの各文字の間に FFR を挟んだ ERE 断片を出す。
+#   remote (H_URL_R): http: / https: (// が無くても、file: や http: のページでは別ホストへ解決される)
+#   protocol-relative (H_URL_P): スラッシュ・バックスラッシュ 2 文字 (// \\ /\ \/ のどれでも)
+#   H_FULL_R / H_FULL_P: 従来の http(s):// と // (inline style と <meta content> の既存規則で使う)
+#   H_DATA / H_JS: data: と javascript:
+#   生の空白は許容しない (href="h ttps://x" や href="java script:x" は URL の先頭形ではない)。
+#   既知の過大検出: 引用符なし値は生の改行・タブで終わる (HTML tokenizer) が、パターンは許容する
+#   (<img src=ht<改行>tps://x>)。ping / srcset のリストは改行・タブでも区切られる。
+FF="$(printf '\f')"
+FFR="$FF*"
+ff_lit() {
+  _fl_s="$1"
+  _fl_o=""
+  while [ -n "$_fl_s" ]; do
+    _fl_r="${_fl_s#?}"
+    _fl_c="${_fl_s%"$_fl_r"}"
+    if [ -n "$_fl_o" ]; then
+      _fl_o="$_fl_o$FFR"
+    fi
+    _fl_o="$_fl_o$_fl_c"
+    _fl_s="$_fl_r"
+  done
+  printf '%s' "$_fl_o"
+}
+H_URL_R="$(ff_lit http)$FFR(s$FFR)?:"
+H_URL_P="[/\\]$FFR[/\\]"
+H_URL_RP="($H_URL_R|$H_URL_P)"
+H_FULL_R="$H_URL_R$FFR/$FFR/"
+H_FULL_P="/$FFR/"
+H_DATA="$(ff_lit data)$FFR:"
+H_JS="$(ff_lit javascript)$FFR:"
 
 # ランタイム資源属性は要素名で絞らず、どの開始タグでも検査する (<track src> / <a ping> /
 # <body background> / SVG <image href> のような固定リスト外の要素も見逃さない)。
 #   単一 URL 属性: src data poster action formaction background
+#     と、取得に使われる古い属性 codebase classid manifest lowsrc dynsrc、SMIL で属性値を
+#     差し替える to from by (<set attributeName="href" to="https://…">)。
 #     値の先頭 (引用符の内側の空白は許可。ブラウザは先頭の空白を除去する) に URL があれば違反。
 #   srcset / imagesrcset: 「候補」の先頭 = 値の先頭、またはカンマの直後 (空白は任意) が URL なら違反。
 #     URL 内のカンマ (data:...;base64,//8A や ?a=1,//x) は候補の区切りではない。
 #     そこで区切りは「カンマ+空白」か「空白で区切られた descriptor (1x / 100w) の直後のカンマ」
 #     (srcset="a.png 1x,//host/x.png 2x") に限る。引用符なし値は空白を含められず 1 つの URL なので
 #     先頭だけを見る。引用符あり値は閉じ引用符を越えないよう "[^"]*" / '[^']*' の中で探す。
-#   ping: 空白区切りの各 token の先頭が URL なら違反 (ping="/local //host/p")。
+#   ping / attributionsrc: 空白区切りの各 token の先頭が URL なら違反 (ping="/local //host/p")。
+#   archive: 空白またはカンマ区切りの各 item の先頭が URL なら違反 (archive="a.jar,https://host/x.jar")。
+#     引用符なし値は空白を含められないのでカンマの直後だけを見る。
+#   values: ; 区切りの各 item の先頭が URL なら違反 (; の後の空白は任意。values="a.png; //host/x.png")。
+#   cite / longdesc / profile / itemtype / itemid / xmlns* / data-* は取得に使われないため対象外。
 # 値の途中に現れる http(s):// や // (クエリ文字列・data: URI) は URL の先頭ではないので対象外。
 res_any_re() {
   _u="$1"
@@ -226,7 +335,13 @@ res_any_re() {
   _cand_s="'[^']*(,[[:space:]]+|[[:space:]][^[:space:],']*,)$HW$_u"
   _ping_d="\"[^\"]*[[:space:]]$_u"
   _ping_s="'[^']*[[:space:]]$_u"
-  printf '%s' "<[a-z][^[:space:]/>]*$HS+($H_ATTR)*((src|data|poster|action|formaction|background)$HW=$HW$_first|(srcset|imagesrcset)$HW=$HW($_first|$_cand_d|$_cand_s)|ping$HW=$HW($_first|$_ping_d|$_ping_s))"
+  _arc_d="\"[^\"]*[[:space:],]$HW$_u"
+  _arc_s="'[^']*[[:space:],]$HW$_u"
+  _arc_u="(,|[^[:space:]>\"'][^[:space:]>]*,)$_u"
+  _val_d="\"[^\"]*;$HW$_u"
+  _val_s="'[^']*;$HW$_u"
+  _val_u="(;|[^[:space:]>\"'][^[:space:]>]*;)$_u"
+  printf '%s' "<[a-z][^[:space:]/>]*$HS+($H_ATTR)*((src|data|poster|action|formaction|background|codebase|classid|manifest|lowsrc|dynsrc|to|from|by)$HW=$HW$_first|(srcset|imagesrcset)$HW=$HW($_first|$_cand_d|$_cand_s)|(ping|attributionsrc)$HW=$HW($_first|$_ping_d|$_ping_s)|archive$HW=$HW($_first|$_arc_d|$_arc_s|$_arc_u)|values$HW=$HW($_first|$_val_d|$_val_s|$_val_u))"
 }
 
 # href / xlink:href は <a> と <area> の遷移リンクだけ remote を許可する (通常の
@@ -245,8 +360,18 @@ nav_remote() {
   gr "$1 (a / area の除外)" -vEi "$H_NAV_OK" "$TMPDIR_CHECK/nav-href.txt" > /dev/null
 }
 
-if gr "リソース属性 (http(s)://)" -Ei "$(res_any_re "$H_URL_R")" "$HTML_FLAT" > /dev/null \
-  || nav_remote "href / xlink:href (http(s)://)" "$H_URL_R"; then
+# url() は style 以外の属性でも資源を読み込む (SVG の fill / filter / mask / clip-path / cursor、
+# SMIL の to / from 等)。開始タグの任意の属性 (名前は問わない) の値 (引用符あり・なし) の中に
+#   url( + 任意の空白 + 任意の引用符 + 任意の空白 + URL の先頭形
+# があれば違反。url(#id) や url(../x.svg#f) は URL の先頭形ではないので通る。
+# title="url(https://…)" や data-bg="url(//…)" のような属性も違反になる (意図した過検出)。
+res_url_re() {
+  _uf="url\([[:space:]]*[\"']?$HW$1"
+  printf '%s' "<[a-z][^[:space:]/>]*$HS+($H_ATTR)*$H_ANAME$HW=$HW(\"[^\"]*$_uf|'[^']*$_uf|([^[:space:]>\"'][^[:space:]>]*)?$_uf)"
+}
+
+if gr "リソース属性 (http(s):)" -Ei "$(res_any_re "$H_URL_R")" "$HTML_FLAT" > /dev/null \
+  || nav_remote "href / xlink:href (http(s):)" "$H_URL_R"; then
   fail "remote resource attribute found in official examples"
 fi
 
@@ -257,22 +382,23 @@ fi
 
 # <meta content> (content は meta 専用の属性。他の要素では検査しない)
 #   (a) 値の中のどこかに http(s)://: 引用符あり (閉じ引用符まで) と、引用符なし (空白か > まで) の両方。
-#       どの <meta> にも適用する。
-#   (b) meta refresh の protocol-relative な遷移先: http-equiv の値がちょうど refresh
+#       どの <meta> にも適用する (URL 中のタブ・改行は許容する)。
+#   (b) meta refresh の remote / protocol-relative な遷移先: http-equiv の値がちょうど refresh
 #       (引用符あり・なし、大小文字は無視) の <meta> だけに適用する。http-equiv と content は
 #       どちらの順序でもよく、どちらも属性 walker で辿る。content の値の先頭が refresh 形式
-#       (秒数 + 区切り [; , 空白] + 任意の url= + 任意の引用符) で、その直後が //。
+#       (秒数 + 区切り [; , 空白] + 任意の url= + 任意の引用符) で、その直後が http: / https:
+#       (// なしでも) または スラッシュ・バックスラッシュ 2 文字 (// \\ /\ \/)。
 #       http-equiv=refresh を持たない <meta> の content="2024 // roadmap" のような通常の文章は
 #       対象にしない (data-http-equiv や http-equiv="refreshing" も refresh ではない)。
 #   H_META_REF_A: http-equiv が content より前。H_META_REF_B: content が前で、値を最後まで読み飛ばして
 #   から walker で http-equiv へ進む (値が引用符あり / 引用符なしかで終わり方が違うので 3 通り)。
 H_META="<meta$HS+($H_ATTR)*content$HW=$HW"
-H_REFV="[0-9.]+[[:space:];,]+(url$HW=$HW)?[\"']?$HW//"
+H_REFV="[0-9.]+[[:space:];,]+(url$HW=$HW)?[\"']?$HW$H_URL_RP"
 H_HEQ_A="http-equiv$HW=$HW(\"refresh\"|'refresh'|refresh[[:space:]])$HS*"
 H_HEQ_B="http-equiv$HW=$HW(\"refresh\"|'refresh'|refresh([[:space:]>]|\$))"
 H_META_REF_A="<meta$HS+($H_ATTR)*$H_HEQ_A($H_ATTR)*content$HW=$HW[\"']?$HW$H_REFV"
 H_META_REF_B="$H_META(\"$HW$H_REFV[^\"]*\"$HS*|'$HW$H_REFV[^']*'$HS*|$HW$H_REFV[^[:space:]>]*[[:space:]]+)($H_ATTR)*$H_HEQ_B"
-if gr "meta content (http(s)://)" -Ei "$H_META(\"[^\"]*|'[^']*|[^[:space:]>]*)https?://" "$HTML_FLAT" > /dev/null \
+if gr "meta content (http(s)://)" -Ei "$H_META(\"[^\"]*|'[^']*|[^[:space:]>]*)$H_FULL_R" "$HTML_FLAT" > /dev/null \
   || gr "meta refresh (http-equiv が先)" -Ei "$H_META_REF_A" "$HTML_FLAT" > /dev/null \
   || gr "meta refresh (content が先)" -Ei "$H_META_REF_B" "$HTML_FLAT" > /dev/null; then
   fail "remote URL found in meta content of official examples"
@@ -280,12 +406,22 @@ fi
 
 # inline style 内の url(https://...) / url(//...)
 # 値は引用符あり (閉じ引用符まで) でも引用符なし (空白か > まで) でもよい
-if gr "inline style の remote url()" -Ei 'style[[:space:]]*=[[:space:]]*(["'"'"'][^"'"'"']*|[^[:space:]>]*)url\([[:space:]]*["'"'"']?https?://' "$HTML_FLAT" > /dev/null; then
+if gr "inline style の remote url()" -Ei 'style[[:space:]]*=[[:space:]]*(["'"'"'][^"'"'"']*|[^[:space:]>]*)url\([[:space:]]*["'"'"']?'"$H_FULL_R" "$HTML_FLAT" > /dev/null; then
   fail "remote url() found in inline style of official examples"
 fi
 
-if gr "inline style の protocol-relative url()" -Ei 'style[[:space:]]*=[[:space:]]*(["'"'"'][^"'"'"']*|[^[:space:]>]*)url\([[:space:]]*["'"'"']?//' "$HTML_FLAT" > /dev/null; then
+if gr "inline style の protocol-relative url()" -Ei 'style[[:space:]]*=[[:space:]]*(["'"'"'][^"'"'"']*|[^[:space:]>]*)url\([[:space:]]*["'"'"']?'"$H_FULL_P" "$HTML_FLAT" > /dev/null; then
   fail "protocol-relative url() found in inline style of official examples"
+fi
+
+# 上の inline style の 2 検査のあとで、style 以外の属性も含む任意の属性を検査する
+# (style の従来形は上のメッセージのまま。http: / \\ など上で拾えない形はここで拾う)。
+if gr "属性の remote url()" -Ei "$(res_url_re "$H_URL_R")" "$HTML_FLAT" > /dev/null; then
+  fail "remote url() found in attribute of official examples"
+fi
+
+if gr "属性の protocol-relative url()" -Ei "$(res_url_re "$H_URL_P")" "$HTML_FLAT" > /dev/null; then
+  fail "protocol-relative url() found in attribute of official examples"
 fi
 
 if gr "<script" -Ei '<script' "$HTML_FLAT" > /dev/null; then
@@ -296,7 +432,7 @@ if gr "<style" -Ei '<style' "$HTML_FLAT" > /dev/null; then
   fail "<style> found in official examples"
 fi
 
-if gr "javascript:" -Ei 'javascript:' "$HTML_FLAT" > /dev/null; then
+if gr "javascript:" -Ei "$H_JS" "$HTML_FLAT" > /dev/null; then
   fail "javascript: URL found in official examples"
 fi
 
@@ -320,6 +456,19 @@ fi
 #    role=button は対象外。
 if gr "role=button" -Ei "<(div|span)$HS+($H_ATTR)*role$HW=$HW(\"([^\"]*[[:space:]])?button([[:space:]][^\"]*)?\"|'([^']*[[:space:]])?button([[:space:]][^']*)?'|button([[:space:]>]|\$))" "$HTML_FLAT" > /dev/null; then
   fail 'role="button" reimplementation found in official examples'
+fi
+
+# 8b. ネスト文書は official examples に置かない (srcdoc や data: の文書は中身を確実には検査できない)
+#    (a) srcdoc 属性: どの要素でも、開始タグの属性名の位置にあれば違反 (値あり・引用符なし・値なし)。
+#        data-srcdoc= や title="srcdoc=y" のような属性名でない出現は対象外。
+#    (b) <iframe> / <frame> / <object> / <embed> の src / data の先頭が data: (引用符内の先頭の空白は許可)。
+#        他の要素の data: (<img src="data:image/svg+xml,…"> / <link rel=icon href="data:,">) は許可。
+if gr "srcdoc" -Ei "<[a-z][^[:space:]/>]*$HS+($H_ATTR)*srcdoc([[:space:]/>=]|\$)" "$HTML_FLAT" > /dev/null; then
+  fail "srcdoc attribute found in official examples"
+fi
+
+if gr "data: URL の文書" -Ei "<(iframe|frame|object|embed)$HS+($H_ATTR)*(src|data)$HW=$HW[\"']?$HW$H_DATA" "$HTML_FLAT" > /dev/null; then
+  fail "data: URL document found in official examples"
 fi
 
 # 9. src/50-forms.css の text-field :where() リストは重複箇所で同一内容に保つ
