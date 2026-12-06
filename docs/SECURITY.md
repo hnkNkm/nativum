@@ -76,9 +76,11 @@ package managerは配送手段であり、実行時アーキテクチャでは�
 ```text
 JS/TS runtime files (*.js *.jsx *.ts *.tsx *.mjs *.cjs *.mts *.cts, -iname, -type f;
   .git / .direnv / .opencode を prune)
-<script> / <style> in official HTML (examples/ と skills/ の全HTML。docs/ は対象外)
-onclick / onload / onerror 等のインラインイベントハンドラ (on[a-z]+=" および on[a-z]+=' 、
-  および引用符なしの既知handler名 (onclick=alert(1) 等))
+<script> / <style> in official HTML (examples/ と skills/ の全HTML。docs/ は対象外。
+  タグ・属性名の大小文字は無視し、複数行に分けたタグも検査する)
+onclick / onload / onerror 等のインラインイベントハンドラ (任意の on[a-z]+ 名。
+  引用符ありの値 (on[a-z]+=" / on[a-z]+=' ) はどこでも、引用符なしの値 (onclick=alert(1) や
+  onsecuritypolicyviolation=x 等) は開始タグの属性位置にあるものを検出する。属性値や本文中の文字列は対象外)
 javascript: URL
 remote form action / button formaction (https?:// および protocol-relative //host)
 remote resource attributes on script/link/img/iframe/video/audio/source/embed/object/
