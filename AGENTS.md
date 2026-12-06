@@ -1,0 +1,192 @@
+# Repository Guidelines
+
+## Project Overview
+
+Nativum is a **passive, zero-JavaScript UI system**: one stylesheet (`dist/nativum.css`, v0.1.0, MIT) plus HTML conventions. "HTML is the component API; the browser is the UI runtime."
+
+- Nativum owns appearance, typography, spacing, layout, native-interaction styling, and CSS motion. Logic, state, routing, and data fetching belong to the host app.
+- Host apps may use JavaScript; **Nativum Core itself never ships any** (`docs/SECURITY.md`).
+- If the Web Platform has no semantic primitive for a UI (tabs, combobox, toast queue, tree view, …), Nativum does not provide it. Never emulate one with CSS hacks; the negative spec is `skills/nativum-ui/references/anti-patterns.md`.
+- Four artifacts ship together and must stay in sync: `src/` → `dist/`, `docs/`, `examples/`, and the vendorable agent skill `skills/nativum-ui/`.
+- Downstream `../nativum-site` pins a nativum git rev in its `flake.nix` and copies `dist/nativum.css` from that rev into its own build (it does not build this package). Changes reach it only when the pin is bumped.
+
+## Architecture & Data Flow
+
+```mermaid
+flowchart LR
+  V[".release/version"] --> B["tools/build.sh"]
+  S["src/NN-*.css, order = FILES in build.sh"] --> B
+  B --> D["dist/nativum.css + dist/SHA256SUMS, committed"]
+  D --> E["examples/*.html"]
+  D --> R["GitHub Release assets"]
+  D --> N["nix build"]
+  D --> W["../nativum-site"]
+  S -. "class and token names" .-> K["docs/ + skills/nativum-ui/"]
+```
+
+**Build is banner + `cat`.** A 10-line comment header carrying the version, then each file in `FILES` preceded by one blank line; `SHA256SUMS` is `sha256sum` (or `shasum -a 256`) of `nativum.css`. No preprocessing, minification, or source maps. `FILES` is the only ordering source and the only inclusion list: a `src/NN-*.css` file missing from it never reaches `dist/`, and you must not count on the build to flag the omission, so list new files there first. `dist/` is the release artifact, so it is committed and must byte-match a fresh build.
+
+**Cascade layers.** `src/00-layer.css` declares the order once; every other rule lives inside one of these layers. There is no unlayered CSS, so unlayered host CSS always wins.
+
+| File | Layer | Contents |
+|---|---|---|
+| `00-layer.css` | order statement only | `nativum.reset, .tokens, .base, .layout, .forms, .components, .motion, .utilities` |
+| `10-reset.css` | `nativum.reset` | Minimal UA normalisation |
+| `20-tokens.css` | `nativum.tokens` | Every `--nv-*` token, light/dark, `data-theme` |
+| `30-base.css` | `nativum.base` | Classless element styling, global `:focus-visible`, `::selection` |
+| `40-layout.css` | `nativum.layout` | `.nv-stack`, `-sm`, `-lg`; `.nv-cluster`, `-between`, `-end`; `.nv-grid`; `.nv-container`, `-narrow` |
+| `50-forms.css` | `nativum.forms` | Native form controls, fieldset, validation states; `.nv-field`, `.nv-field-hint`, `.nv-field-error` |
+| `60-components.css` | `nativum.components`, then `nativum.utilities` | `nv-primary` / `nv-danger` on buttons, `.nv-table-striped`, `.nv-table-scroll`, `.nv-card`, `.nv-badge` (+ `-primary/-success/-warning/-danger`), `.nv-notice` (+ `-info/-success/-warning/-danger`), `.nv-nav`, `.nv-breadcrumb`, `.nv-pagination`, `.nv-toolbar`, `.nv-accordion`, dialog, popover, `.nv-dropdown`, `-trigger`, `-end`; then a trailing `@layer nativum.utilities` block with the only two utilities, `.nv-visually-hidden` and `.nv-text-muted` |
+| `70-motion.css` | `nativum.motion` | Transitions, dialog/popover enter and exit, reduced motion |
+
+- Cross-layer precedence comes from `00-layer.css`, not file order; later layers win: `utilities > motion > components > forms > layout > base > tokens > reset`. Source order only matters inside one layer.
+- `nativum.motion` outranks `nativum.components` (e.g. `dialog { opacity: 0 }` in `70-motion.css` wins).
+
+**Interaction model.** State lives in the platform, never in classes or scripts.
+
+| Need | Primitive | Styled via |
+|---|---|---|
+| Disclosure, accordion | `<details>` (`name` for exclusivity), `.nv-accordion` wrapper | `details[open]` |
+| Modal | `<dialog>`; declarative open/close via `<button commandfor="id" command="show-modal">` is an Enhancement (fallback: server-rendered `<dialog open>`) | `dialog[open]`, `::backdrop` |
+| Popover, dropdown | `popover` + `popovertarget`; `.nv-dropdown-trigger`, `.nv-dropdown` | `:popover-open`, CSS anchor positioning |
+| Validation | Native constraints; server-rendered errors | `:user-invalid`, `[aria-invalid="true"]` |
+| Current page | Server-rendered attribute | `[aria-current="page"]` |
+| Theme | OS setting, or server-rendered `data-theme="dark"` / `"light"` on `<html>` | `color-scheme`, `light-dark()`, static per-theme token blocks |
+
+**Capability tiers** (`docs/browser-policy.md`): *Core* (the component cannot exist without it), *Enhancement* (must degrade gracefully behind `@supports` or `prefers-reduced-motion`), *Experimental* (opt-in only; `@view-transition` is documented but not enabled).
+
+## Key Directories
+
+| Path | Purpose |
+|---|---|
+| `src/` | 8 numbered CSS sources; the only place styling changes |
+| `dist/` | Committed build output (`nativum.css`, `SHA256SUMS`). Never hand-edit |
+| `examples/` | 8 pages (`index`, `forms`, `dialog`, `popover`, `dashboard`, `login`, `settings`, `settings-dark`) linking `../dist/nativum.css`; reference implementations for `docs/patterns/` |
+| `docs/` | Human docs: `SECURITY.md`, `browser-policy.md`, `components/*.md` (13), `patterns/*.md` (4: dashboard, login-form, server-actions, settings-page) |
+| `skills/nativum-ui/` | Agent Skill: `SKILL.md`, `references/` (`principles`, `security`, `compatibility`, `anti-patterns`, `components/*.md` (13), `patterns/*.md` (4)), `examples/*.html` (6: dashboard, dialog, forms, login, popover, settings; own copies, not byte-identical to `examples/`) |
+| `tools/` | Four POSIX `sh` scripts: the whole toolchain |
+| `.release/version` | Single version source (read by `build.sh`, `flake.nix`, `release.yml`) |
+| `.github/` | `workflows/{ci,release}.yml`, `release-notes/v<version>.md` |
+| `.opencode/` | `opencode.json` wiring `playwright-mcp`; its own `.gitignore` excludes `node_modules`, `package*.json`, `bun.lock` |
+
+Ignored local state: `.direnv/`, `result*`, `.playwright-mcp/`, `.opencode/node_modules/`, `.vscode/`, `.idea/`, `.DS_Store`.
+
+## Development Commands
+
+```sh
+direnv allow                      # `.envrc` is `use flake`; or `nix develop`: python3, coreutils, playwright-mcp
+./tools/build.sh                  # src/ → dist/nativum.css + dist/SHA256SUMS
+./tools/verify.sh                 # Security Contract + dist drift (builds into a temp dir, never rewrites dist/)
+./tools/check-skill-examples.sh   # skill examples/references use only classes/tokens present in src/
+./tools/serve.sh [port]           # examples + dist on http://localhost:8080/examples/ (127.0.0.1 only; needs python3)
+nix build                         # result/{nativum.css,SHA256SUMS,LICENSE,SECURITY.md}
+NATIVUM_DIST=/tmp/nv ./tools/build.sh   # build somewhere else
+```
+
+Full gate, identical to the steps of `.github/workflows/ci.yml`:
+
+```sh
+./tools/build.sh && git diff --exit-code -- dist/ && ./tools/verify.sh && ./tools/check-skill-examples.sh
+```
+
+`git diff --exit-code -- dist/` compares the working tree to the index, so locally a stale `dist/` that you already staged passes it; `verify.sh` (temp build + `cmp`) is the check that always catches drift. There is no lint, format, or test command and no Makefile or `package.json`; do not invent any.
+
+`serve.sh` symlinks only `examples/` and `dist/` into a temp dir and serves that, so `docs/`, `src/`, and `skills/` are not reachable over HTTP.
+
+## Code Conventions & Common Patterns
+
+### CSS (`src/`)
+
+- **File shape:** line 1 is `/* Nativum 0.1.0 — <Name> */` (the release workflow greps every `src/*.css` for `Nativum <version>`), then purpose comments, then a single `@layer nativum.<name> { … }` block (`00-layer.css` is the exception: the order statement). Section markers are `/* --- Name --- */`; `60-components.css` uses `/* ==== … ==== */` banners, and its utilities banner and layer block sit at column 0 after the components block.
+- **Format:** 2-space indent, double quotes, one declaration per line, one selector per line in lists; single-declaration rules may be one-liners (`.nv-notice-info { … }`). Comments are Japanese.
+- **Classes:** `nv-` prefix, flat kebab-case `nv-<block>[-<variant>]`. No BEM, no state classes (`is-open`), no utility framework. Only genuinely new visual concepts get a class; standard elements are styled by element selector and need none (`<button>`, `<table>`, `<details>`, `<dialog>`, `[popover]`, form controls).
+- **Modifiers need their base class:** `nv-cluster-between` / `-end` (`nv-cluster`), `nv-badge-*` (`nv-badge`), `nv-notice-*` (`nv-notice`), `nv-dropdown-end` (`nv-dropdown`). Standalone: `nv-stack-sm`, `nv-stack-lg`, `nv-container-narrow`, `nv-table-striped`, `nv-table-scroll`, `nv-dropdown-trigger`. `nv-primary` / `nv-danger` apply to `<button>` and button-type `<input>` only (`:where(...)` scoped).
+- **Tokens:** `--nv-<category>-<name>` (`font-size`, `space`, `radius`, `duration`, `ease`, `control-height`, `shadow`, `color`, …), all on `:root` in `20-tokens.css`. Use `var(--nv-*)` instead of literals for color, spacing, radius, type, and timing. Tokens that Core does not consume carry an `override-only` comment (reserved for hosts); keep that comment accurate when you start or stop consuming a token.
+- **Colors:** a themed color token is declared in four places in `20-tokens.css`: static light value in `:root`, `light-dark()` value in the `@supports (color: light-dark(#000, #fff))` block, and static values in `:root[data-theme="dark"]` and `:root[data-theme="light"]` (those also set `--nv-shadow-*` and `--nv-select-icon`, since `light-dark()` is `<color>`-only; `@media (prefers-color-scheme: dark)` repeats shadows and icon for the no-`data-theme` case). `.nv-danger` and `.nv-badge-{success,warning,danger}` read the `--nv-color-{danger,success,warning}-strong[-hover]` names, which are tied to the base status tokens by `var()` aliasing. The comment above the `-strong` block in `20-tokens.css` is the source of truth for the alias direction and for which tokens a host must override: read it before changing status colors and keep it accurate.
+- **Specificity:** keep type lists at zero specificity with `:where()` so classes and host overrides win: the text-field list in `50-forms.css`, and the button scope of the variants in `60-components.css` (`:where(button, input[type="submit"], …).nv-primary`). State rules look like `…:hover:not(:disabled)`. No `!important`, IDs, nesting, `:has()`, or `:checked` / `:target` state hacks.
+- **New input `type`:** add it to both multi-line `:where(...)` lists in `50-forms.css` (base rule and `:hover:not(:disabled)`); the lists must stay textually identical, and `verify.sh` fails when they differ. Validation rules use plain `input:user-invalid` / `input[aria-invalid="true"]` and need no change.
+- **Logical properties** (`margin-block`, `padding-inline`, `inset-inline-start`, `text-align: start`) over physical ones.
+- **Progressive enhancement:** newer features go behind `@supports` (`light-dark()`, anchor positioning, `:popover-open`); normal motion goes inside `@media (prefers-reduced-motion: no-preference)`, and reduced motion shrinks `--nv-duration-*` to `0.01ms` instead of disabling host animations. Record any new platform feature, with its tier and fallback, in both `docs/browser-policy.md` and `skills/nativum-ui/references/compatibility.md`.
+- **Resources:** the only `url()` allowed is an inline `data:image/svg+xml` (`--nv-select-icon`). No `@import`, `@font-face`, web or icon fonts, or remote URLs; system font stacks only.
+- **`--nv-anchor` is not a token:** each dropdown sets a page-unique dashed ident inline on a wrapper shared by trigger and menu, `style="--nv-anchor: --nv-anchor-actions"`.
+
+### HTML (examples, doc snippets, skill examples)
+
+- Skeleton: `<!doctype html>`, `<html lang="ja">`, charset + viewport meta, one `<link rel="stylesheet">` (`../dist/nativum.css` in `examples/`, `nativum.css` in skill examples, which also keep the vendored path `/vendor/nativum/nativum.css` in a comment).
+- `examples/` pages (except `dashboard.html`, which has its own `aria-label="Main"` nav) share `<nav class="nv-nav" aria-label="Examples">` listing the pages and marking the current one with `aria-current="page"`; update every page's nav when adding one. `settings-dark.html` is `settings.html` with `<html data-theme="dark">`.
+- Never: `<script>`, `<style>`, inline event handlers, `javascript:`, remote `src` / `href` / `action` / meta `content`, `<div role="button">`, `<div role="dialog">`, `role="menu"` on link lists, hand-synced `aria-expanded` or `aria-haspopup="true"` on popover triggers.
+- Forms are real `<form action method>` with `<label for>` inside `.nv-field`; server-rendered errors use `aria-invalid="true"` + `aria-describedby` + `.nv-field-error`.
+- Dialog: direct-child `<header>` / `<footer>` get the chrome, other direct children get body padding; footer submit buttons target their form with `form="<form-id>"`.
+- Short inline `style` is accepted for one-off spacing, `--nv-grid-min`, and `--nv-anchor`.
+
+### Shell (`tools/`)
+
+`#!/usr/bin/env sh`, `set -eu`, `cd "$(dirname "$0")/.."` (`serve.sh` resolves `ROOT` instead), mode 755. POSIX only: no bashisms, ERE without `\b` or `\s`, GNU and BSD userland both supported. Failures go through `fail()` → `VERIFY FAIL: …` / `EXAMPLES FAIL: …` on stderr, exit 1. Comments and messages are Japanese.
+
+### Docs and skill
+
+- Prose is Japanese with English technical terms. Match the directory you edit: `docs/` uses full-width `（）`; skill files use half-width `( )` with a space before.
+- `docs/components/*.md` skeleton (English headings): Purpose → Native primitive → Required markup → Optional classes → Supported interactions → Accessibility → Progressive enhancements → Fallback behavior → Examples → Anti-patterns. `docs/patterns/*.md`: `## Purpose`, then Japanese headings (構成要素, 完成例, フォールバック, アンチパターン; `server-actions.md` uses numbered patterns).
+- `skills/nativum-ui/references/components/*.md` skeleton (Japanese headings): 目的 → ネイティブprimitive → Required markup → Nativum classes → 動作 (ネイティブのinteraction) → フォールバック → Anti-patterns → 詳細 (a few add Accessibility). `references/patterns/*.md`: シナリオ → 必要component → 構造の要点 → Nativum外の実装境界 (+ 補足).
+- The skill is vendored without the repo and is self-contained: `references/` is the agent-canonical API and its rule is "a class or token not in `references/` does not exist". Every public `.nv-*` class in `src/` must be documented in both `docs/components/` and `references/components/` (utilities live in `utilities.md`, with a row in the `SKILL.md` 参照ファイル table). Skill files must not point readers at `docs/…` or `src/…`, nor at repo-level `examples/` files the skill does not ship; the `## 詳細` footer ("この Skill 内の該当 section が正本") is the standard closing.
+
+### Change checklists
+
+- **Class, token, or markup:** edit `src/` → `./tools/build.sh` → stage `dist/` → update `docs/components/<c>.md` and `skills/nativum-ui/references/components/<c>.md` → update `examples/` and skill examples → run the gate.
+- **New `src/NN-name.css`:** add it to `FILES` in `tools/build.sh`, give it the version banner, and wrap its rules in a declared layer (new layers go in `00-layer.css`, in the intended precedence position).
+- **Version bump:** `.release/version`, line 1 of all 8 `src/*.css`, the version block in `skills/nativum-ui/SKILL.md` (three strings, exact spacing), a new `.github/release-notes/v<version>.md` starting with `## Nativum v<version>`, then rebuild `dist/`. Pushing a `.release/version` change to `main` tags and publishes a GitHub Release; never bump incidentally.
+
+### Git
+
+Mostly Conventional Commits with a scope (`fix(css): …`, `docs(dialog): …`, `chore(release): …`, `ci: …`); recent PR titles are `Fix R<n>: …` or `fix(hygiene): …` with a `(#N)` suffix. Subjects are Japanese or English (older ones mostly Japanese, recent ones English). Branches are `fix/<issue#>-<slug>`, `docs/<slug>`, `chore/<slug>`, `release/v<version>`, merged into `main` by PR.
+
+## Important Files
+
+| File | Role |
+|---|---|
+| `src/00-layer.css` | Layer order: the cascade contract |
+| `src/20-tokens.css` | Every `--nv-*` token and the theming rules |
+| `src/60-components.css` | All components plus the trailing `nativum.utilities` block |
+| `tools/build.sh` | `FILES` order, dist banner, `SHA256SUMS`; honours `NATIVUM_DIST` |
+| `tools/verify.sh` | Executable form of the Security Contract, dist drift, `:where()` list identity |
+| `tools/check-skill-examples.sh` | Skill ↔ `src/` class/token sync |
+| `docs/SECURITY.md` | Normative Security Contract (also installed by `nix build`) |
+| `docs/browser-policy.md` | Core / Enhancement / Experimental classification with `src/` locations and fallbacks; agent mirror is `skills/nativum-ui/references/compatibility.md` |
+| `skills/nativum-ui/SKILL.md` | Agent rules (MUST / MUST NOT, anti-hallucination), 参照ファイル table, and the version block |
+| `skills/nativum-ui/references/anti-patterns.md` | Unsupported components |
+| `.release/version` | Version; changing it on `main` triggers a release |
+| `.github/workflows/ci.yml`, `release.yml` | CI gate; release (version-consistency greps → gate → tag and GitHub Release with `dist/nativum.css` + `dist/SHA256SUMS`) |
+| `flake.nix` | `packages.default` and `devShells.default` only |
+
+## Runtime/Tooling Preferences
+
+- **No runtime, no package manager.** The toolchain is POSIX `sh` plus standard Unix tools; `python3` only for `serve.sh`. Nix flake + direnv provides the devshell (`python3`, `coreutils`, `playwright-mcp`).
+- **Node tooling is forbidden and enforced.** `verify.sh` fails on any `*.js *.jsx *.ts *.tsx *.mjs *.cjs *.mts *.cts` file (case-insensitive) outside `.git/`, `.direnv/`, and `.opencode/`, any `node_modules/` directory, any `package-lock.json` / `pnpm-lock.yaml` / `yarn.lock` / `npm-shrinkwrap.json`, and a root `vite.config.*`, `webpack.config.*`, or `postcss.config.*`. Other ignored directories (e.g. `.playwright-mcp/`) are scanned, so never drop helper scripts in the repo. A root `package.json` is tolerated only as passive metadata (empty dependency maps, no install hooks, no `main` / `module` / `exports` / `bin` pointing at JS or TS).
+- No Sass, PostCSS, minifier, or bundler: authored CSS is shipped CSS.
+- **CI** (`ci.yml`: push to `main` and pull requests; `release.yml`: push to `main` touching `.release/version`, or manual dispatch) runs on `ubuntu-latest` without Nix, executing the scripts via shebang. `release.yml` first checks the version is digits and dots, greps `Nativum <v>`, `nativum.css       <v>`, and `nativum-ui Skill  <v>` in `SKILL.md`, `Nativum <v>` in every `src/*.css`, and `## Nativum v<v>` in the release notes; then runs the gate, refuses an existing tag/release, and calls `gh release create`.
+- `flake.nix` runs `sh tools/build.sh` because `/usr/bin/env` is missing in the Linux Nix sandbox. Scripts must work both ways. The flake has no `checks`, `apps`, or `formatter`; `nix flake check` does not run the gate.
+- Browser checks use `playwright-mcp` from the devshell (wired in `.opencode/opencode.json`); its output lands in ignored `.playwright-mcp/`.
+- Browser baseline: evergreen browsers from 2022 on for Core CSS; Core features newer than that (e.g. `:user-invalid`, `<details name>`) rely on the per-feature fallbacks in `docs/browser-policy.md`. `command` / `commandfor` is newer still (Chrome 135, Firefox 144, Safari 26.2), is classed as an Enhancement, and needs the documented server-rendered `<dialog open>` fallback.
+
+## Testing & QA
+
+There are no unit tests, no test framework, no linter or formatter, and no coverage target. QA is the CI gate plus a real-browser check.
+
+`tools/verify.sh` prints `VERIFY OK — …` or `VERIFY FAIL: <reason>`; it stops at the first failure:
+
+1. No JS/TS files, `node_modules/`, lockfiles, or root Node build configs; a root `package.json` must be passive.
+2. A temp build byte-matches the committed `dist/nativum.css` and `dist/SHA256SUMS`.
+3. `src/`: no remote or protocol-relative `@import` / `url()` (`data:` URIs pass), no `font-family` or `@font-face` declaration containing `url(`.
+4. Every `*.html` under `examples/` and `skills/` (at least one must exist; `docs/` and all markdown are not scanned): no `<script`, `<style`, `javascript:`, or `on*=` handler; no `http(s)://` or `//host` in `src` / `href` / `data` / `srcset` / `poster` / `action` / `formaction` / `content` of runtime-resource tags (`script link img iframe video audio source embed object input form button base meta`), in any `<meta content>`, or in an inline `style` `url()`; no `<div>` / `<span>` with `role="button"`. Plain `<a href="https://…">` is allowed.
+5. The multi-line `:where()` lists in `src/50-forms.css` are identical.
+
+`tools/check-skill-examples.sh` prints `EXAMPLES OK — …` or `EXAMPLES FAIL: …`. It requires `skills/nativum-ui/examples/popover.html`, then checks every `*.html` and `*.md` under `skills/nativum-ui/examples/` and `skills/nativum-ui/references/`: each `nv-*` inside a single-line `class="…"` / `class='…'` must match a `.nv-*` string in `src/*.css`, and each `var(--nv-*)` a `--nv-*` string there (comments count as matches). It does not scan `SKILL.md`, `docs/`, `examples/`, prose, or markup correctness, and does not check the reverse direction (that every `src/` class is documented); do those by hand.
+
+Gotchas:
+
+- The checks are plain `grep`: the literal text `<script` or `<style` in an example page (even inside a comment) or `url(https://` in a CSS comment fails the gate. An `https://` in a `<meta content>` fails too.
+- In skill references, name nonexistent classes (`nv-text-center`, `nv-sr-only`, …) in prose only; `class="nv-made-up"` in an anti-pattern snippet fails the sync check.
+- Editing `src/` without rebuilding `dist/` fails `verify.sh`, and the CI diff step.
+- The scripts iterate unquoted file lists: no spaces in file names.
+
+For any visual change, run `./tools/serve.sh` and check the affected `examples/*.html` in a browser: light and dark (`data-theme`), `prefers-reduced-motion`, keyboard focus rings, and the fallback path for anchor positioning and invoker commands. Every example must work with JavaScript disabled.

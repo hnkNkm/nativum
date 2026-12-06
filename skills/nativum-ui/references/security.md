@@ -24,13 +24,11 @@ HTML + CSS only
 ## Nativum Coreの実装に含めてはならないもの
 
 ```text
-*.js
-*.jsx
-*.ts
-*.tsx
+*.js / *.jsx / *.mjs / *.cjs
+*.ts / *.tsx / *.mts / *.cts
 
 node_modules/
-package-lock.json / pnpm-lock.yaml / yarn.lock
+package-lock.json / pnpm-lock.yaml / yarn.lock / npm-shrinkwrap.json
 
 vite.config.* / webpack.config.* / postcss.config.*
 ```
@@ -40,7 +38,7 @@ package.json自体はnpm配布metadataとして許容される。ただし存在
 ```text
 dependencies / optionalDependencies / peerDependencies が空
 preinstall / install / postinstall / prepare 等の install hook なし
-main は nativum.css (runtime JavaScript entry なし)
+main / module / exports / bin に runtime JavaScript entry (.js .mjs .cjs .ts .tsx) なし (main は nativum.css)
 ```
 
 ## Remote依存の禁止
@@ -79,20 +77,19 @@ background-image: url("https://...");
 ./tools/verify.sh
 ```
 
-検査内容 (静的解析。実行時にネットワークが無いことの証明ではない):
+検査内容 (静的解析。実行時にネットワークが無いことの証明ではない。`dist/` は書き込まず、`VERIFY FAIL: ...` で最初の違反の時点で終了する):
 
-1. コミット済み `dist/` が `src/` と一致すること — 一時ディレクトリへ `build.sh` して `cmp` する。`dist/` は書き込まない (自動上書きしない)
-2. JS/TS runtime file (`*.js` `*.jsx` `*.ts` `*.tsx` `*.mjs` `*.cjs` `*.mts` `*.cts`、大小文字無視) が存在しない (`.git` / `.direnv` / `.opencode` は除外)
-3. `node_modules/`・lockファイルが存在しない
-4. Node build config (`vite.config.*` 等) が存在しない
-5. package.jsonが存在する場合、passive artifact metadataであること (空dependencies / install hookなし)
-6. CSSの remote `@import` / `url()` (`http(s)://` および `//host`。`data:` URI は除外対象ではなく、パターンが `url(` 直後のプロトコルだけを見る)
-7. `examples/` と `skills/` の HTML に `<script>` / `<style>` が存在しない
-8. 同 HTML に `onclick` / `onload` 等のインラインイベントハンドラ (`on[a-z]+="` / `on[a-z]+='`) と `javascript:` URL が存在しない
-9. 同 HTML の form `action` / button `formaction` に `https?://` または `//host` が存在しない (相対パスや `action="#"` は許可)
-10. 同 HTML のランタイム資源タグ (script/link/img/iframe 等) に remote / protocol-relative の src/href 等が存在しない。通常の `<a href="https://...">` は対象外
-11. 同 HTML に `role="button"` / `role='button'` の div / span 再実装が存在しない
-12. 外部Web Font / 外部Icon Font が存在しない
+1. JS/TS runtime file (`*.js` `*.jsx` `*.ts` `*.tsx` `*.mjs` `*.cjs` `*.mts` `*.cts`。拡張子の大小文字は無視) が存在しない。`.git` / `.direnv` / `.opencode` は探索から除外する。それ以外のディレクトリ (git管理外・ignore済みを含む) に置いたヘルパースクリプトも対象になる
+2. `node_modules/` ディレクトリと、lockファイル (`package-lock.json` / `pnpm-lock.yaml` / `yarn.lock` / `npm-shrinkwrap.json`) が存在しない
+3. Node build config (ルートの `vite.config.*` / `webpack.config.*` / `postcss.config.*`) が存在しない
+4. `package.json` がルートに存在する場合、passive artifact metadataであること (`dependencies` / `optionalDependencies` / `peerDependencies` が空、install hookなし、runtime JavaScript entryなし)
+5. コミット済みの `dist/nativum.css` と `dist/SHA256SUMS` が、現在のCSSソースを一時ディレクトリへ `build.sh` した結果とバイト一致すること (`cmp`)。`dist/` は書き換えない。不一致なら `./tools/build.sh` で再生成して `dist/` をコミットする
+6. CSSソースに remote `@import` / `url()` (`http(s)://` および `//host`) が存在しない。判定は `@import` / `url(` の直後のプロトコルだけを見るため、`data:` URI (`--nv-select-icon` の `data:image/svg+xml`) は対象外。さらに `font-family` に `url(` を含む宣言と、`url(` を含む `@font-face` も失敗にする (Web Fontの読み込み禁止)
+7. HTMLの検査対象は `examples/` と `skills/` 配下の全 `*.html` (拡張子の大小文字は無視。ディレクトリ配下を再帰的に走査する)。1件も見つからなければ失敗する。markdown (`references/` を含む) は対象外
+8. 同 HTML に `<script` / `<style` / `javascript:` / インラインイベントハンドラ (`on[a-z]+="` / `on[a-z]+='`) が存在しない
+9. 同 HTML のランタイム資源タグ (script / link / img / iframe / video / audio / source / embed / object / input / form / button / base / meta) の `src` / `href` / `data` / `srcset` / `poster` / `action` / `formaction` / `content` に `http(s)://` または `//host` が存在しない (相対パスや `action="#"` は許可)。`<meta>` の `content` 内の remote URL と、inline `style` 内の remote `url()` も失敗にする。通常の `<a href="https://...">` は対象外
+10. 同 HTML に `role="button"` / `role='button'` の div / span 再実装が存在しない
+11. text field 用の `:where()` selector list が、CSSソース内の重複箇所で同一内容であること (CSS実装の内部整合検査。新しい input type を足すときは全箇所を同一に更新する)
 
 `VERIFY OK` は上記の静的検査を通過したことであり、Security Contract 全体や実行時の非通信を証明しない。失敗した場合は出力される `VERIFY FAIL: ...` の内容に従って修正する。
 
