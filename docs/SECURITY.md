@@ -75,7 +75,7 @@ package managerは配送手段であり、実行時アーキテクチャでは�
 
 ```text
 JS/TS runtime files (*.js *.jsx *.ts *.tsx *.mjs *.cjs *.mts *.cts, -iname, -type f と、この名前の
-  シンボリックリンク (辿らない);  .git / .direnv / .opencode を prune)
+  シンボリックリンク (辿らない);  .git を prune。.direnv / .opencode はローカルでは prune し、GitHub Actions の厳格モードでは検査する)
 <script> / <style> in official HTML (examples/ と skills/ に加え、リポジトリ全体の全 *.html / *.htm / *.shtml。
   タグ・属性名の大小文字は無視し、複数行に分けたタグも検査する。ファイル全体 (本文も属性値も) の
   文字参照 (&#104; / &colon; 等。URL になるのは属性値) は検査前にデコードする)
@@ -110,14 +110,22 @@ srcdoc 属性 (任意の要素) と、iframe / frame / object / embed の src / 
   img や link の data: URI は許可する)
 <link> の data: stylesheet (rel が stylesheet を空白区切りの token として含み、href が data: で始まる。
   属性の順序は問わない。<link rel=icon href="data:,"> 等は許可)
-XML として解釈される文書型 (examples/ と skills/ に加え、リポジトリ全体の *.svg *.svgz *.xhtml *.xht *.xml *.xsl *.xslt。
-  名前空間の接頭辞・実体・処理命令を grep では確実に検査できないため置けない。
-  .html に埋め込んだ inline <svg> は許可し、通常どおり検査する)
+<link> の stylesheet の href が .css で終わること (rel が stylesheet を空白区切りの token として含み、href を持つ
+  <link>。? / # 以降と引用符内の前後の空白は許容。属性の順序は問わない。href なしや他の rel は許可。
+  HTML は最初の href だけを使うため、href が 2 つ以上ある stylesheet の <link> も失敗)
+server-side include (<!--# の直後が英字: <!--#include / <!--#exec 等。<!-- #region --> や <!--[if IE]> は許可)
+拡張子が HTML / CSS / XML 文書型 / markdown 以外のファイル (.txt .php 拡張子なし等) の先頭が markup のとき
+  (先頭の BOM・空白を除き、<! または < + 英字なら HTML として上の検査を受け、<? なら検査できない文書型として失敗)
+NUL バイトを含む HTML / CSS (UTF-16 等で保存されたファイルは grep では検査できない)
+XML として解釈される文書型 (examples/ と skills/ に加え、リポジトリ全体の *.svg *.svgz *.xhtml *.xht *.xml *.xsl *.xslt と、
+  拡張子を問わず先頭が <? のファイル。名前空間の接頭辞・実体・処理命令・サーバ側スクリプトを grep では確実に
+  検査できないため置けない。.html に埋め込んだ inline <svg> は許可し、通常どおり検査する)
 remote CSS @import / url() / src() / image-set() / image() / cross-fade() (http(s): および //。大小文字無視。
   data: URI は対象外。src/ は url( と @import だけ行単位でも検査し、さらに src/ examples/ skills/ とリポジトリ全体の全 *.css (拡張子の大小文字は無視) を
   CSS エスケープの解釈・複数行の 1 行化・コメント許容のうえで検査する。url(改行"https://…")、
   @import/**/"https://…"、url(\68ttps://…)、@\69mport も検出する)
 @import 直後の data: URL stylesheet、font-family に url( を含む宣言、url( を含む @font-face
+CSS @import の対象が .css で終わること (文字列、url( / src( の中身。? / # 以降は許容)
 node_modules / package manager lock files
 install hooks / third-party dependencies (package.json がある場合)
 div/span + role=button (role="button link" のような空白区切りの token のいずれか。
@@ -129,15 +137,21 @@ dist/SHA256SUMS の整合性
 
 相対パスおよび同一文書の form action (`action="#"` / `action="/login"`) は許可する。
 
-検査対象の HTML (`*.html` / `*.htm` / `*.shtml`)・CSS (`*.css`)・XML として解釈される文書型のファイルは、公式ディレクトリ（HTML と文書型は `examples/` / `skills/`、CSS は `src/` / `examples/` / `skills/`。配下のシンボリックリンクは辿る）と、リポジトリ全体（`.git` / `.direnv` / `.opencode` を除く。リンクは辿らず、名前が一致するリンクはリンク先を読む。リンク切れとディレクトリへのリンクは対象外）の和集合である。`docs/` や、`examples/` のページが参照する別ディレクトリの HTML / CSS / SVG も含む。公式ディレクトリに HTML が 1 件も無ければ失敗する。
+検査対象の HTML (`*.html` / `*.htm` / `*.shtml`)・CSS (`*.css`)・XML として解釈される文書型のファイルは、公式ディレクトリ（HTML と文書型は `examples/` / `skills/`、CSS は `src/` / `examples/` / `skills/`。配下のシンボリックリンクは辿る）と、リポジトリ全体（`.git` を除く。ローカルでは `.direnv` / `.opencode` も除く。リンクは辿らず、名前が一致するリンクはリンク先を読む。リンク切れとディレクトリへのリンクは対象外）の和集合である。`docs/` や、`examples/` のページが参照する別ディレクトリの HTML / CSS / SVG も含む。公式ディレクトリに HTML が 1 件も無ければ失敗する。
+
+拡張子がこれら以外 (かつ markdown でない) のファイルも、先頭 1024 バイト (NUL と BOM のバイトを除き、先頭の空白は読み飛ばす) が `<!` または `<` + ASCII 英字なら HTML として、`<?` なら検査できない文書型として扱う。ブラウザや Content-Type を付けないサーバは、拡張子に関係なく先頭が markup のファイルを HTML として解釈するため。`<3` で始まるものや普通の文章、バイナリは無視する。対象は公式ディレクトリ (`src/` / `examples/` / `skills/`。リンクは辿る) とリポジトリ全体 (リンクは辿らない) の和集合で、リポジトリ全体の走査はローカルでは先頭が `.` の最上位エントリ (`.omp/` や `.playwright-mcp/` 等のツール状態) を除く。markdown (`*.md` / `*.markdown`) は、文書が禁止 markup を例として引用し、ブラウザも描画しないため、検査も内容判定もしない。
+
+**厳格モード**: 環境変数 `GITHUB_ACTIONS` が `true` のとき (GitHub Actions は常に設定する。`CI` は見ない: エージェントのシェル等も `CI=true` を export するため、`CI=true` だけでは厳格モードにならない)、`verify.sh` は全ての探索で `.git` だけを除外し、`.direnv` / `.opencode` や先頭が `.` のディレクトリも検査する (`.git/` 以下のパスは git が保存できず、リポジトリ経由では内容が届かないため常に除外する)。GitHub Actions の checkout は追跡対象のファイルだけなので、これらのディレクトリにもリポジトリの内容しかない。ローカルでは `.direnv` / `.opencode` にツールの実行時ファイル (`package-lock.json`、`node_modules/`、nix-direnv のリンク) が入るため除外する。厳格モードの検査をローカルで再現するには、新しい clone で `GITHUB_ACTIONS=true ./tools/verify.sh` を実行する (作業ツリーに ignore 済みのツールファイルがあると失敗しうる)。
 
 HTML の URL 検査は、ブラウザが URL を解釈するときの正規化に合わせる。ファイル全体 (本文も属性値も。ブラウザが URL にするのは属性値) の文字参照 (`href="&#104;ttps://..."` 等) は検査前にデコードし (ASCII の範囲のみ。`&amp;` `&lt;` `&gt;` `&quot;` `&apos;` と、数値でのそれらはデコードしないので、コード例の `&lt;script src="https://..."&gt;` は文字列のまま無害)、URL の先頭形・scheme では URL 中の改行・タブ (ブラウザが削除する) を無視する。生の空白 (`href="h ttps://..."`) は無視しない。引用符なし値は生の改行・タブで終わるが検査は許容するため、`<img src=ht<改行>tps://x>` のような書き方は過検出になりうる。
 
 CSS のエスケープ (`url(\68ttps://...)`、`@\69mport`、`\75rl(`) は、CSS ファイルと、HTML のうち CSS として解釈される文脈 (inline `style` と属性の `url()` / `src()` / `image-set()` / `image()` / `cross-fade()`) の検査で、文字参照のあとに解釈する。HTML のそれ以外の検査では解釈しない (`src="\\host\x"` は元のまま)。`" ' < > &` を表すエスケープは展開しない。過検出になりうるもの: `title="C:\75rl(https://x)"` のような文字列、CSS のコメントや文字列の中の `url(https://...)` / `src("https://...")` / `image-set("https://...")` / `image("https://...")`、`data:` の font を持つ `@font-face`。
 
-検査に使う `grep` / `find` / `sort` / `awk` / `tr` 自体がエラーで終了した場合は、「違反なし」とはみなさず、違反とは別の内部エラー (`VERIFY FAIL: 内部エラー: ...`) として失敗する。文字参照と CSS エスケープのデコードは実行時に固定の入力で自己テストし、使用中の `awk` で期待どおりに動かなければ同様に失敗する。
+過検出になりうるもの: `<b>` 等で始まる `.txt` は HTML として扱われ (`<script` を含めば失敗する)、別のコメントの中に引用した `<!--#include` や、空の `href=""` を持つ stylesheet の `<link>`、値の末尾が `/` の引用符なし `href=x.css/` も失敗する。
 
-**制約の正直な範囲**: このスクリプトはNativum Coreと公式exampleの静的解析であり、「実行時に全く通信しない」ことの証明ではない。検査は、公式ディレクトリとリポジトリ全体 (`.git` / `.direnv` / `.opencode` を除く) の CSS (`*.css`)・HTML (`*.html` / `*.htm` / `*.shtml`)・XML として解釈される文書型に対するもの (公式ディレクトリ配下のシンボリックリンクは辿る。リポジトリ全体の走査はリンクを辿らない) で、これら以外の拡張子のファイルに置いた HTML / CSS (`.txt` / `.php` 等)、`.git` / `.direnv` / `.opencode` 配下、markdown、`/vendor/x.css` のようなサーバ絶対パスで参照されるリポジトリ外のファイル、`url()` / `src()` / `image-set()` / `image()` / `cross-fade()` / `@import` 以外で文字列の URL を取る CSS 関数、`tools/verify.sh` 自体の実行環境（POSIX shell等）の健全性は対象外である。`VERIFY OK` は上記の静的検査を通過したことであり、Security Contract 全体の実行時証明ではない。
+検査に使う `grep` / `find` / `sort` / `awk` / `tr` / `dd` / `cmp` 自体がエラーで終了した場合は、「違反なし」とはみなさず、違反とは別の内部エラー (`VERIFY FAIL: 内部エラー: ...`) として失敗する。文字参照と CSS エスケープのデコード、および先頭の内容判定は、実行時に固定の入力で自己テストし、使用中の `awk` で期待どおりに動かなければ同様に失敗する。
+
+**制約の正直な範囲**: このスクリプトはNativum Coreと公式exampleの静的解析であり、「実行時に全く通信しない」ことの証明ではない。検査は、公式ディレクトリとリポジトリ全体 (`.git` を除く。ローカルでは `.direnv` / `.opencode` も除く) の CSS (`*.css`)・HTML (`*.html` / `*.htm` / `*.shtml`)・XML として解釈される文書型と、先頭が markup のファイル (拡張子は問わない。ローカルでは先頭が `.` の最上位ディレクトリは対象外) に対するもの (公式ディレクトリ配下のシンボリックリンクは辿る。リポジトリ全体の走査はリンクを辿らない) で、次は対象外である: `.git/` 配下、ローカルモードでの `.direnv` / `.opencode` と先頭が `.` の最上位ディレクトリ (GitHub Actions の厳格モードは検査する)、markdown (生の HTML を含む)、先頭が markup でない HTML / CSS を置いたファイル (散文のあとに `<script>` が続く `.txt`、`<` で始まらない UTF-16 の文書等。先頭だけで判定するため)、`.html` の中のサーバ側テンプレート (`<?php … ?>` や `<% … %>`。SSI の `<!--#` を除く)、`/vendor/x.css` のようなサーバ絶対パスで参照されるリポジトリ外のファイル、`url()` / `src()` / `image-set()` / `image()` / `cross-fade()` / `@import` 以外で文字列の URL を取る CSS 関数、`tools/verify.sh` 自体の実行環境（POSIX shell等）の健全性。`VERIFY OK` は上記の静的検査を通過したことであり、Security Contract 全体の実行時証明ではない。
 
 CIでは以下を実行する:
 
