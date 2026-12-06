@@ -77,18 +77,19 @@ package managerは配送手段であり、実行時アーキテクチャでは�
 JS/TS runtime files (*.js *.jsx *.ts *.tsx *.mjs *.cjs *.mts *.cts, -iname, -type f;
   .git / .direnv / .opencode を prune)
 <script> / <style> in official HTML (examples/ と skills/ の全HTML。docs/ は対象外)
-onclick / onload / onerror 等のインラインイベントハンドラ (on[a-z]+=" および on[a-z]+=' )
+onclick / onload / onerror 等のインラインイベントハンドラ (on[a-z]+=" および on[a-z]+=' 、
+  および引用符なしの既知handler名 (onclick=alert(1) 等))
 javascript: URL
 remote form action / button formaction (https?:// および protocol-relative //host)
 remote resource attributes on script/link/img/iframe/video/audio/source/embed/object/
   input/form/button/base/meta (src/href/data/srcset/poster/action/formaction/content の
-  http(s):// と //host)。通常の <a href="https://..."> はランタイム資源とみなさない
-meta refresh の remote URL
-inline style の url() による http(s):// および // 参照
+  http(s):// と //host。値の引用符あり・なしの両方)。通常の <a href="https://..."> はランタイム資源とみなさない
+meta refresh の remote URL (引用符あり・なし)
+inline style の url() による http(s):// および // 参照 (引用符あり・なし)
 remote CSS @import / url() (http(s):// および //。大小文字無視。data: URI は対象外)
 node_modules / package manager lock files
 install hooks / third-party dependencies (package.json がある場合)
-div/span + role=button (単一・二重引用符) によるネイティブ要素の再実装
+div/span + role=button (単一・二重引用符、引用符なし) によるネイティブ要素の再実装
 コミット済み dist/nativum.css と src/ の整合性 (一時ディレクトリへ build して cmp。
   dist/ は上書きしない)
 dist/SHA256SUMS の整合性
