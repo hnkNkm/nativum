@@ -9,7 +9,8 @@
 # (CI では ./tools/build.sh && git diff --exit-code -- dist/ && ./tools/verify.sh)。
 #
 # JS 探索は .git / .direnv / .opencode を prune する (.opencode は agent 実行環境)。
-# HTML 検査は examples/ と skills/ の *.html のみ。docs/ の markdown は対象外。
+# HTML 検査は examples/ と skills/ の *.html / *.htm、CSS 検査は src/ examples/ skills/ の *.css。
+# docs/ の markdown は対象外。examples/ と skills/ に XML として解釈される文書 (svg 等) は置けない。
 #
 # POSIX shell + 標準Unix toolのみ。正規表現は POSIX ERE (\b や \s は使わない)。
 #
@@ -73,8 +74,10 @@ find_any() {
 # 1. Nativum Core は HTML+CSS only — JS/TS runtime file が存在しない
 #    (.git / .direnv / .opencode は Core の成果物ではないため除外)
 #    -iname で拡張子の大小文字を無視し、mjs/cjs/mts/cts も含める
+#    シンボリックリンクも名前で検査する (-type l)。リンクは辿らない (ツリー内に /nix/store 等への
+#    リンクがあっても、リンク先は走査しない)。リンク先が何であっても、名前が .js なら違反。
 if find_any "JS/TS runtime file" . \( -path ./.git -o -path ./.direnv -o -path ./.opencode \) -prune -o \
-    -type f \( \
+    \( -type f -o -type l \) \( \
       -iname '*.js' -o -iname '*.jsx' -o -iname '*.ts' -o -iname '*.tsx' \
       -o -iname '*.mjs' -o -iname '*.cjs' -o -iname '*.mts' -o -iname '*.cts' \
     \) -print; then
@@ -140,45 +143,12 @@ if ! cmp -s "$TMPDIR_CHECK/SHA256SUMS" dist/SHA256SUMS; then
   fail "dist/SHA256SUMS が nativum.css と一致しません"
 fi
 
-# 6. remote リソースが存在しない (CSS側)
-#    url() / @import の直後 (任意の空白・引用符のあと) が http(s):// または //
-#    data: URI は :// が url( の直後に来ないためマッチしない。
-#    行全体を data:image で除外しない (同一行の remote url を隠すため)。
-if gr "CSS の remote URL" -rinE '(@import|url\()[[:space:]]*["'"'"']?https?://' src/; then
-  fail "remote URL found in CSS (implicit remote resource loading)"
-fi
-
-if gr "CSS の protocol-relative URL" -rinE '(@import|url\()[[:space:]]*["'"'"']?//' src/; then
-  fail "protocol-relative URL found in CSS (implicit remote resource loading)"
-fi
-
-if gr "CSS の remote font" -rnE 'font-family:[^;]*(url\()|@font-face[^{]*\{[^}]*url\(' src/ > /dev/null; then
-  fail "remote font found"
-fi
-
-# 7. remote / 実行可能 markup が存在しない (HTML — examples/ と skills/ の全HTML)
-#    docs/ は走査しない。相対・同一文書の form action ("#", "/login") は許可。
-#    通常の <a href="https://..."> はランタイム資源とはみなさない。
-#    正規表現は POSIX ERE のみを使用する (\b や \s は使わない)
-#    属性値は引用符あり ("..." / '...') でも引用符なし (href=https://... のような
-#    HTML として有効な書き方) でも検査する。
-#    タグ名・属性名は大小文字を区別しないため、HTML の grep は全て -i を付ける。
-#    タグは複数行に分けて書けるため、検査前に各ファイルを 1 行へ正規化する (下記)。
-#    タグ内の属性は [^>]* ではなく、属性を 1 つずつ辿る共通 walker (下記 H_*) で
-#    到達する。引用符あり値の中の > (alt="a>b") や、属性区切りの / (<img/src=...>)、
-#    値の直後に区切りなしで続く属性 (alt="x"src=...) があっても取りこぼさない。
-#    属性値の文字参照 (href="&#104;ttps://…") は検査前にデコードする。URL パーサが削除するタブ・改行
-#    (href="ht<改行>tps://…") は、正規化コピー上のマーカーとして URL の形の検査が許容する (下記)。
-# find_run が $FIND_OUT に出力した一覧を使う ($( ) の中では fail が効かないため helper は外で呼ぶ)。
-# 一覧は引き続き未クォートで反復する (ファイル名に空白を含めない前提)。
-find_run "HTML 検査対象の探索" examples skills -type f -iname '*.html'
-if [ ! -s "$FIND_OUT" ]; then
-  fail "official example HTML が見つかりません"
-fi
-HTML_FILES="$(cat "$FIND_OUT")"
-
-# 文字参照のデコード: ブラウザは属性値の文字参照 (href="&#104;ttps://…") を展開してから URL として扱う。
-#   そこで正規化の前に、デコードしたコピーを 1 回だけ作る (元ファイルは変更しない)。
+# 共有定義: CSS の検査 (6) と HTML の検査 (7) の両方が使うデコーダ・正規化・URL の先頭形。
+#
+# デコード: ブラウザは属性値の文字参照 (href="&#104;ttps://…") と CSS のエスケープ (url(\68ttps://…)) を
+#   展開してから URL として扱う。そこで正規化の前に、デコードしたコピーを 1 回だけ作る (元ファイルは変更しない)。
+#   1 つの awk プログラムに 2 つのスイッチがあり (-v ent=… -v css=…、1 で有効)、行ごとに ent、css の順で処理する。
+#   ent (文字参照):
 #   - デコードするのは数値参照 (10 進 &#NNN / 16 進 &#xHH・&#XHH。; は省略可、先頭の 0 は任意個、
 #     桁は最長一致なので &#1045; は &#104 + 5 ではない) と、ASCII 記号を表す名前付き参照
 #     (; 必須、大小文字を区別する) だけ。
@@ -188,97 +158,131 @@ HTML_FILES="$(cat "$FIND_OUT")"
 #     (&amp;#104; は &#104; のまま)。
 #   - 1〜31 (タブ・LF・CR 等の制御文字) の参照は TAB 1 文字にする。下の正規化で生のタブ・改行と
 #     同じマーカーになる。
+#   css (CSS のエスケープ。ent の結果に対して、バックスラッシュごとに 1 回だけ左から右へ):
+#   - バックスラッシュ + 16 進 1〜6 桁 (桁は数えて止める。直後の空白・TAB は 1 文字だけ消費する): 符号位置
+#     1〜126 なら文字へ (1〜31 は TAB 1 文字)。ただし " & ' < > は ent と同じ理由でデコードしない。
+#     範囲外・0・デコードしない文字は元のテキスト (バックスラッシュ・桁・消費した空白) のまま。
+#   - バックスラッシュ + その他の 1 文字: " ' < > & なら元のまま、他は文字そのもの
+#     (\\ → \、\h → h、\ + 空白 → 空白、\ + TAB → TAB)。\\68 は \ + 68 であり h にならない。
+#   - 行末のバックスラッシュは削除する。
 #   awk は LC_ALL=C (バイト単位。多バイト文字はそのまま通す) で、BSD awk / gawk / mawk のどれでも同じ
 #   結果になる機能だけで書く (interval 式・strtonum・gensub・\x エスケープは使わない)。
 DECODE_AWK='
 BEGIN {
   n = split("Tab:9 NewLine:10 excl:33 num:35 dollar:36 percnt:37 lpar:40 rpar:41 ast:42 midast:42 plus:43 comma:44 period:46 sol:47 colon:58 semi:59 equals:61 quest:63 commat:64 lsqb:91 lbrack:91 bsol:92 rsqb:93 rbrack:93 Hat:94 lowbar:95 UnderBar:95 grave:96 DiacriticalGrave:96 lcub:123 lbrace:123 verbar:124 vert:124 VerticalLine:124 rcub:125 rbrace:125", P, " ")
   for (i = 1; i <= n; i++) { split(P[i], kv, ":"); N[kv[1]] = kv[2] + 0 }
+  hex = "0123456789abcdef"; sq = sprintf("%c", 39)
 }
 {
-  s = $0; o = ""
-  while ((p = index(s, "&")) > 0) {
-    o = o substr(s, 1, p - 1); s = substr(s, p); v = -1
-    if (match(s, /^&#[0-9]+;?/)) {
-      t = substr(s, 1, RLENGTH); v = 0
-      for (i = 3; i <= length(t); i++) { c = substr(t, i, 1); if (c == ";") break; v = v * 10 + c; if (v > 1000) v = 1000 }
-    } else if (match(s, /^&#[xX][0-9a-fA-F]+;?/)) {
-      t = substr(s, 1, RLENGTH); v = 0
-      for (i = 4; i <= length(t); i++) { c = substr(t, i, 1); if (c == ";") break; v = v * 16 + index("0123456789abcdef", tolower(c)) - 1; if (v > 1000) v = 1000 }
-    } else if (match(s, /^&[A-Za-z]+;/)) {
-      t = substr(s, 1, RLENGTH); k = substr(t, 2, RLENGTH - 2)
-      if (k in N) v = N[k]
-    } else t = "&"
-    if (v >= 1 && v <= 126 && v != 34 && v != 38 && v != 39 && v != 60 && v != 62) {
-      if (v < 32) o = o "\t"; else o = o sprintf("%c", v)
-    } else o = o t
-    s = substr(s, length(t) + 1)
+  s = $0
+  if (ent + 0) {
+    o = ""
+    while ((p = index(s, "&")) > 0) {
+      o = o substr(s, 1, p - 1); s = substr(s, p); v = -1
+      if (match(s, /^&#[0-9]+;?/)) {
+        t = substr(s, 1, RLENGTH); v = 0
+        for (i = 3; i <= length(t); i++) { c = substr(t, i, 1); if (c == ";") break; v = v * 10 + c; if (v > 1000) v = 1000 }
+      } else if (match(s, /^&#[xX][0-9a-fA-F]+;?/)) {
+        t = substr(s, 1, RLENGTH); v = 0
+        for (i = 4; i <= length(t); i++) { c = substr(t, i, 1); if (c == ";") break; v = v * 16 + index("0123456789abcdef", tolower(c)) - 1; if (v > 1000) v = 1000 }
+      } else if (match(s, /^&[A-Za-z]+;/)) {
+        t = substr(s, 1, RLENGTH); k = substr(t, 2, RLENGTH - 2)
+        if (k in N) v = N[k]
+      } else t = "&"
+      if (v >= 1 && v <= 126 && v != 34 && v != 38 && v != 39 && v != 60 && v != 62) {
+        if (v < 32) o = o "\t"; else o = o sprintf("%c", v)
+      } else o = o t
+      s = substr(s, length(t) + 1)
+    }
+    s = o s
   }
-  print o s
+  if (css + 0) {
+    o = ""
+    while ((p = index(s, "\\")) > 0) {
+      o = o substr(s, 1, p - 1); s = substr(s, p + 1)
+      if (s == "") break
+      m = 0; v = 0
+      while (m < 6 && m < length(s) && (d = index(hex, tolower(substr(s, m + 1, 1)))) > 0) { v = v * 16 + d - 1; m++ }
+      if (m > 0) {
+        t = "\\" substr(s, 1, m); s = substr(s, m + 1); c = substr(s, 1, 1)
+        if (c == " " || c == "\t") { t = t c; s = substr(s, 2) }
+        if (v >= 1 && v <= 126 && v != 34 && v != 38 && v != 39 && v != 60 && v != 62) {
+          if (v < 32) o = o "\t"; else o = o sprintf("%c", v)
+        } else o = o t
+      } else {
+        c = substr(s, 1, 1); s = substr(s, 2)
+        if (index("\"&<>" sq, c) > 0) o = o "\\" c; else o = o c
+      }
+    }
+    s = o s
+  }
+  print s
 }
 '
 
-# decode_run <検査名> <入力> <出力>: DECODE_AWK で入力をデコードして出力へ書く。awk の失敗は内部エラー
+# decode_run <検査名> <ent> <css> <入力> <出力>: DECODE_AWK で入力をデコードして出力へ書く。awk の失敗は内部エラー
 # (デコードされていないファイルを黙って検査しない)。パイプの途中に置かないため終了状態を直接見られる。
 decode_run() {
   _dr_st=0
-  LC_ALL=C awk "$DECODE_AWK" "$2" > "$3" 2> "$TMPDIR_CHECK/tool.err" || _dr_st=$?
+  LC_ALL=C awk -v ent="$2" -v css="$3" "$DECODE_AWK" "$4" > "$5" 2> "$TMPDIR_CHECK/tool.err" || _dr_st=$?
   if [ "$_dr_st" -ne 0 ]; then
     tool_error "$1" awk "$_dr_st" "$TMPDIR_CHECK/tool.err"
   fi
 }
 
 # 自己テスト: この環境の awk の方言は手元で試せないため、実ファイルをデコードする前に固定の入力を
-# デコードして期待と比べる (10 進・16 進の x / X・; なし・先頭の 0・名前付き・制御文字・
-# デコードしない & < > " ' と範囲外・不正な参照)。一致しなければ検査を続けない。
-printf '%s\n' 'a&#104;&#x68;&#X48;&#00065;&#104z&colon;&#1;&amp;&#38;&lt;&#60;&gt;&#62;&quot;&#34;&apos;&#39;&#1045;&#0;&bogus;&#;' > "$TMPDIR_CHECK/decode-in.txt"
-printf 'ahhHAhz:\t&amp;&#38;&lt;&#60;&gt;&#62;&quot;&#34;&apos;&#39;&#1045;&#0;&bogus;&#;\n' > "$TMPDIR_CHECK/decode-want.txt"
-decode_run "文字参照デコードの自己テスト" "$TMPDIR_CHECK/decode-in.txt" "$TMPDIR_CHECK/decode-got.txt"
-if ! cmp -s "$TMPDIR_CHECK/decode-want.txt" "$TMPDIR_CHECK/decode-got.txt"; then
-  fail "内部エラー: 文字参照デコードの自己テストが期待と一致しません (この環境の awk では HTML の文字参照を正しく扱えず、検査を行えません)"
-fi
+# デコードして期待と比べる。一致しなければ検査を続けない。
+#   ent: 10 進・16 進の x / X・; なし・先頭の 0・名前付き・制御文字・デコードしない & < > " ' と範囲外・不正な参照
+#        (css を切っているのでバックスラッシュは触らない)
+#   css: 16 進 (直後の空白あり・なし、6 桁、7 桁目は対象外、大文字)・非 16 進・\\・デコードしない 5 文字
+#        (文字そのものと 16 進の両方)・制御文字・0・範囲外・TAB・行末のバックスラッシュ・文字参照は触らない
+#   ent + css: 文字参照のあとに CSS エスケープ (&#92;68 → \68 → h、\&#104; → \h → h)
+# decode_selftest <名前> <ent> <css> <入力> <期待> <awk が扱えないもの>
+decode_selftest() {
+  printf '%s\n' "$4" > "$TMPDIR_CHECK/decode-in.txt"
+  printf '%s\n' "$5" > "$TMPDIR_CHECK/decode-want.txt"
+  decode_run "$1の自己テスト" "$2" "$3" "$TMPDIR_CHECK/decode-in.txt" "$TMPDIR_CHECK/decode-got.txt"
+  if ! cmp -s "$TMPDIR_CHECK/decode-want.txt" "$TMPDIR_CHECK/decode-got.txt"; then
+    fail "内部エラー: $1の自己テストが期待と一致しません (この環境の awk では $6を正しく扱えず、検査を行えません)"
+  fi
+}
+TB="$(printf '\t')"
+SQ="'"
+NL='
+'
+decode_selftest "文字参照デコード" 1 0 \
+  'a&#104;&#x68;&#X48;&#00065;&#104z&colon;&#1;&amp;&#38;&lt;&#60;&gt;&#62;&quot;&#34;&apos;&#39;&#1045;&#0;&bogus;&#;\68' \
+  'ahhHAhz:'"$TB"'&amp;&#38;&lt;&#60;&gt;&#62;&quot;&#34;&apos;&#39;&#1045;&#0;&bogus;&#;\68' \
+  "HTML の文字参照"
+decode_selftest "CSS エスケープデコード" 0 1 \
+  'a\68|b\68 |c\000068|d\000068 |e\h\\|f\ g|h\"\'"$SQ"'\<\>\&|i\22 \26 \27 \3c \3e |j\1 |k\7f|l\e9 |m\0 |n\2F|o\41 \42x|r\0000417|&#104;|s\'"$TB"'t|u\41'"$TB"'v'"$NL"'end\' \
+  'ah|bh|ch|dh|eh\|f g|h\"\'"$SQ"'\<\>\&|i\22 \26 \27 \3c \3e |j'"$TB"'|k\7f|l\e9 |m\0 |n/|oABx|rA7|&#104;|s'"$TB"'t|uAv'"$NL"'end' \
+  "CSS のエスケープ"
+decode_selftest "文字参照・CSS エスケープ併用デコード" 1 1 \
+  '&#92;68ttps|&#92;&#92;|\&#104;|\&lt;|&#x5c;41 |&#9;x' \
+  'https|\|h|\&lt;|A|'"$TB"'x' \
+  "HTML の文字参照と CSS のエスケープ"
 
-# 検査用の正規化コピー: デコード後のテキストをファイルごとに 1 行へする。
+# 検査用の正規化: flatten_run <検査名> <入力> <出力> は、デコード後のテキストをファイルごとに 1 行にして
+# 出力へ追記する (出力は呼び出し側で空にしておく)。
 #   生の FF (0x0C) は空白へ、CR / LF / TAB は FF (マーカー) へ置き換える。
 #   - HTML tokenizer では FF も CR / LF / TAB も空白なので、タグが複数行に分かれていても 1 つの
 #     正規表現が全体にマッチする ([[:space:]] は FF を含む)。属性 walker はそのまま使える。
+#     CSS でも改行・TAB・FF は空白なので、複数行の url( / @import / @font-face が 1 つの正規表現に収まる。
 #   - URL パーサは URL 中のタブ・改行を削除する (href="ht<改行>tps://host/" は https://host/ になる)
 #     が、FF は削除しない。そのためマーカーと、元からの空白・FF を区別できる。URL の先頭形・scheme を
 #     見る検査はマーカーを 0 個以上許容し (下記 FFR)、実際の空白は許容しない。
-#   ファイルごとに 1 行 (echo で改行を足す) とし、別ファイルのタグ同士は連結しない。
-#   以降の HTML 検査は $HTML_FILES ではなくこの $HTML_FLAT を対象にする。
-HTML_DEC="$TMPDIR_CHECK/html-decoded.txt"
-HTML_FLAT="$TMPDIR_CHECK/html-flat.txt"
-: > "$HTML_FLAT"
-for f in $HTML_FILES; do
-  decode_run "HTML の文字参照デコード" "$f" "$HTML_DEC"
-  _nr_st=0
-  tr '\f\r\n\t' ' \f\f\f' < "$HTML_DEC" >> "$HTML_FLAT" 2> "$TMPDIR_CHECK/tool.err" || _nr_st=$?
-  if [ "$_nr_st" -ne 0 ]; then
-    tool_error "HTML の正規化" tr "$_nr_st" "$TMPDIR_CHECK/tool.err"
+#   ファイルごとに 1 行 (echo で改行を足す) とし、別ファイルの内容同士は連結しない。
+flatten_run() {
+  _fl_st=0
+  tr '\f\r\n\t' ' \f\f\f' < "$2" >> "$3" 2> "$TMPDIR_CHECK/tool.err" || _fl_st=$?
+  if [ "$_fl_st" -ne 0 ]; then
+    tool_error "$1" tr "$_fl_st" "$TMPDIR_CHECK/tool.err"
   fi
-  echo >> "$HTML_FLAT"
-done
+  echo >> "$3"
+}
 
-# 開始タグの属性 walker (全ての「タグ内の属性」検査で共有する):
-#   <タグ名 区切り ($H_ATTR)* 目的の属性名 = ... の形で、整形式の属性を 1 つずつ辿る。
-#   HTML tokenizer に合わせて次のように読む。
-#   - 属性名: 空白・/ ・> ・= 以外の並び (引用符も名前の一部になる: <img "x" src=...>)
-#   - 値は "..." / '...' / 引用符なしのいずれか。引用符あり値は 1 つの値として読み飛ばすので、
-#     title="a>b" や title="set onwards=5" の中身は属性として扱われない。
-#   - 引用符なし値: 先頭は引用符・空白・> 以外、以降は空白と > 以外 (alt=a"b のように
-#     2 文字目以降の引用符は値の一部)。終わりは空白 (/ は値の一部なので a/onclick=x は
-#     1 つの値)。
-#   区切りは空白と / (HTML は <a/onclick=x> も属性区切りとして扱う)。
-#   引用符あり値の直後は区切りなしで次の属性が続いてよい (class="x"onclick=x)。
-HS='[[:space:]/]'
-HW='[[:space:]]*'
-H_ANAME="[^[:space:]/>=]+"
-H_QVAL="(\"[^\"]*\"|'[^']*')"
-H_UVAL="[^[:space:]>\"'][^[:space:]>]*"
-H_ATTR="$H_ANAME($HS+|$HW=$HW$H_QVAL$HS*|$HW=$HW$H_UVAL[[:space:]]+)"
-
-# URL の先頭形 (大小文字は grep -i が無視する)。URL パーサが正規化する書き方を含める。
+# URL の先頭形 (大小文字は grep -i が無視する)。URL パーサが正規化する書き方を含める。CSS と HTML で共有する。
 #   FFR: マーカー (上記の FF) の 0 個以上。ff_lit はリテラルの各文字の間に FFR を挟んだ ERE 断片を出す。
 #   remote (H_URL_R): http: / https: (// が無くても、file: や http: のページでは別ホストへ解決される)
 #   protocol-relative (H_URL_P): スラッシュ・バックスラッシュ 2 文字 (// \\ /\ \/ のどれでも)
@@ -310,6 +314,135 @@ H_FULL_R="$H_URL_R$FFR/$FFR/"
 H_FULL_P="/$FFR/"
 H_DATA="$(ff_lit data)$FFR:"
 H_JS="$(ff_lit javascript)$FFR:"
+
+# 6. remote リソースが存在しない (CSS側)
+#    url() / @import の直後 (任意の空白・引用符のあと) が http(s):// または //
+#    data: URI は :// が url( の直後に来ないためマッチしない。
+#    行全体を data:image で除外しない (同一行の remote url を隠すため)。
+if gr "CSS の remote URL" -rinE '(@import|url\()[[:space:]]*["'"'"']?https?://' src/; then
+  fail "remote URL found in CSS (implicit remote resource loading)"
+fi
+
+if gr "CSS の protocol-relative URL" -rinE '(@import|url\()[[:space:]]*["'"'"']?//' src/; then
+  fail "protocol-relative URL found in CSS (implicit remote resource loading)"
+fi
+
+if gr "CSS の remote font" -rnE 'font-family:[^;]*(url\()|@font-face[^{]*\{[^}]*url\(' src/ > /dev/null; then
+  fail "remote font found"
+fi
+
+# 6b. CSS を正規化してから再検査する (src/ examples/ skills/ の全 *.css、拡張子の大小文字は無視)。
+#   上の 3 つの grep は行単位なので、url(⏎"https://…") や @import⏎"https://…"、複数行の
+#   @font-face { … src: url(…) } は見えず、CSS のエスケープ (url(\68ttps://…)) やコメント
+#   (@import/**/"https://…") も解釈しない。そこで各ファイルを css=1 でデコードし (CSS に文字参照は無いので
+#   ent=0)、HTML と同じ 1 行へ正規化したコピーを検査する。上の 3 つの grep はそのまま残す。
+#   URL を読み込む文脈は次の 3 つ。URL の先頭形は HTML と共通 (H_URL_R / H_URL_P、マーカー許容)。
+#   - url( + 任意の空白 + 任意の引用符 + 任意の空白
+#   - @import + GAP (空白と CSS コメントの繰り返し) + (引用符 + 任意の空白、または上の url( 形)
+#   - image-set( (-webkit-image-set( も) + ; { } 以外の任意の文字 + 引用符 + 任意の空白
+#     (image-set は url() なしで文字列を URL として読み込む)
+#   data: URI は url( の直後でも通る。@import の直後に data: が来る場合だけ違反にする
+#   (data: の stylesheet は内容を検査できない)。
+#   font は @font-face ブロック内の url( と、font-family 宣言 (; { } を越えない) 内の url(。
+#   既知の過検出: コメントや文字列の中の url(https://…) / image-set("https://…") も違反になる
+#   (行単位の検査と同じ)。data: の font を持つ @font-face も違反になる。
+#   違反が見つかったらそのファイルのパスを標準出力へ出す。
+#   探索は find -L: examples/ skills/ 配下のシンボリックリンク (ファイルもディレクトリも) は辿る
+#   (git はリンクを保存し、リンク先がどこにあってもブラウザはそのまま配信できるため)。
+#   リンク切れは何も配信しないので対象にならない。リンクの循環で find が失敗したら内部エラー。
+CSS_GAP='([[:space:]]|/\*[^*]*\*+([^/*][^*]*\*+)*/)*'
+CSS_URLFN="url\([[:space:]]*[\"']?[[:space:]]*"
+CSS_IMPORT="@import$CSS_GAP([\"'][[:space:]]*|$CSS_URLFN)"
+CSS_IMGSET="image-set\([^;{}]*[\"'][[:space:]]*"
+CSS_CTX="($CSS_URLFN|$CSS_IMPORT|$CSS_IMGSET)"
+CSS_DEC="$TMPDIR_CHECK/css-decoded.txt"
+CSS_FLAT="$TMPDIR_CHECK/css-flat.txt"
+find_run "CSS 検査対象の探索" -L src examples skills -type f -iname '*.css'
+CSS_FILES="$(cat "$FIND_OUT")"
+for f in $CSS_FILES; do
+  decode_run "CSS のエスケープデコード" 0 1 "$f" "$CSS_DEC"
+  : > "$CSS_FLAT"
+  flatten_run "CSS の正規化" "$CSS_DEC" "$CSS_FLAT"
+
+  if gr "CSS (正規化後) の remote URL" -Ei "$CSS_CTX$H_URL_R" "$CSS_FLAT" > /dev/null; then
+    echo "$f"
+    fail "remote URL found in CSS (implicit remote resource loading)"
+  fi
+
+  if gr "CSS (正規化後) の protocol-relative URL" -Ei "$CSS_CTX$H_URL_P" "$CSS_FLAT" > /dev/null; then
+    echo "$f"
+    fail "protocol-relative URL found in CSS (implicit remote resource loading)"
+  fi
+
+  if gr "CSS (正規化後) の @font-face" -Ei '@font-face[^{]*\{[^}]*url\(' "$CSS_FLAT" > /dev/null \
+    || gr "CSS (正規化後) の font-family" -Ei 'font-family[[:space:]]*:[^;{}]*url\(' "$CSS_FLAT" > /dev/null; then
+    echo "$f"
+    fail "remote font found"
+  fi
+
+  if gr "CSS (正規化後) の data: stylesheet" -Ei "$CSS_IMPORT$H_DATA" "$CSS_FLAT" > /dev/null; then
+    echo "$f"
+    fail "data: URL stylesheet found in CSS"
+  fi
+done
+
+# 7. remote / 実行可能 markup が存在しない (HTML — examples/ と skills/ の全 *.html / *.htm)
+#    docs/ は走査しない。相対・同一文書の form action ("#", "/login") は許可。
+#    通常の <a href="https://..."> はランタイム資源とはみなさない。
+#    正規表現は POSIX ERE のみを使用する (\b や \s は使わない)
+#    属性値は引用符あり ("..." / '...') でも引用符なし (href=https://... のような
+#    HTML として有効な書き方) でも検査する。
+#    タグ名・属性名は大小文字を区別しないため、HTML の grep は全て -i を付ける。
+#    タグは複数行に分けて書けるため、検査前に各ファイルを 1 行へ正規化する (下記)。
+#    タグ内の属性は [^>]* ではなく、属性を 1 つずつ辿る共通 walker (下記 H_*) で
+#    到達する。引用符あり値の中の > (alt="a>b") や、属性区切りの / (<img/src=...>)、
+#    値の直後に区切りなしで続く属性 (alt="x"src=...) があっても取りこぼさない。
+#    属性値の文字参照 (href="&#104;ttps://…") は検査前にデコードする。URL パーサが削除するタブ・改行
+#    (href="ht<改行>tps://…") は、正規化コピー上のマーカーとして URL の形の検査が許容する (下記)。
+# find_run が $FIND_OUT に出力した一覧を使う ($( ) の中では fail が効かないため helper は外で呼ぶ)。
+# 一覧は引き続き未クォートで反復する (ファイル名に空白を含めない前提)。
+# find -L で examples/ skills/ 配下のシンボリックリンク (ファイル・ディレクトリ) を辿る (CSS と同じ)。
+find_run "HTML 検査対象の探索" -L examples skills -type f \( -iname '*.html' -o -iname '*.htm' \)
+if [ ! -s "$FIND_OUT" ]; then
+  fail "official example HTML が見つかりません"
+fi
+HTML_FILES="$(cat "$FIND_OUT")"
+
+# 検査用の正規化コピーを 2 つ作る (デコードと 1 行化は上の共有定義)。
+#   $HTML_FLAT: 文字参照だけをデコードしたコピー。大半の HTML 検査はこれだけを読む
+#     (CSS エスケープを解釈すると src="\\host\x" がバックスラッシュ 1 文字になり、URL の形が変わってしまう)。
+#   $HTML_FLAT_CSS: 文字参照のあとに CSS エスケープもデコードしたコピー。CSS として解釈される文脈の検査
+#     (inline style の url() 2 件と、属性の url() / image-set() 2 件) だけが $HTML_FLAT と両方を読む。
+#   以降の HTML 検査は $HTML_FILES ではなくこれらを対象にする。
+HTML_DEC="$TMPDIR_CHECK/html-decoded.txt"
+HTML_FLAT="$TMPDIR_CHECK/html-flat.txt"
+HTML_FLAT_CSS="$TMPDIR_CHECK/html-flat-css.txt"
+: > "$HTML_FLAT"
+: > "$HTML_FLAT_CSS"
+for f in $HTML_FILES; do
+  decode_run "HTML の文字参照デコード" 1 0 "$f" "$HTML_DEC"
+  flatten_run "HTML の正規化" "$HTML_DEC" "$HTML_FLAT"
+  decode_run "HTML の文字参照・CSS エスケープデコード" 1 1 "$f" "$HTML_DEC"
+  flatten_run "HTML の正規化 (CSS エスケープ解釈後)" "$HTML_DEC" "$HTML_FLAT_CSS"
+done
+
+# 開始タグの属性 walker (全ての「タグ内の属性」検査で共有する):
+#   <タグ名 区切り ($H_ATTR)* 目的の属性名 = ... の形で、整形式の属性を 1 つずつ辿る。
+#   HTML tokenizer に合わせて次のように読む。
+#   - 属性名: 空白・/ ・> ・= 以外の並び (引用符も名前の一部になる: <img "x" src=...>)
+#   - 値は "..." / '...' / 引用符なしのいずれか。引用符あり値は 1 つの値として読み飛ばすので、
+#     title="a>b" や title="set onwards=5" の中身は属性として扱われない。
+#   - 引用符なし値: 先頭は引用符・空白・> 以外、以降は空白と > 以外 (alt=a"b のように
+#     2 文字目以降の引用符は値の一部)。終わりは空白 (/ は値の一部なので a/onclick=x は
+#     1 つの値)。
+#   区切りは空白と / (HTML は <a/onclick=x> も属性区切りとして扱う)。
+#   引用符あり値の直後は区切りなしで次の属性が続いてよい (class="x"onclick=x)。
+HS='[[:space:]/]'
+HW='[[:space:]]*'
+H_ANAME="[^[:space:]/>=]+"
+H_QVAL="(\"[^\"]*\"|'[^']*')"
+H_UVAL="[^[:space:]>\"'][^[:space:]>]*"
+H_ATTR="$H_ANAME($HS+|$HW=$HW$H_QVAL$HS*|$HW=$HW$H_UVAL[[:space:]]+)"
 
 # ランタイム資源属性は要素名で絞らず、どの開始タグでも検査する (<track src> / <a ping> /
 # <body background> / SVG <image href> のような固定リスト外の要素も見逃さない)。
@@ -360,14 +493,20 @@ nav_remote() {
   gr "$1 (a / area の除外)" -vEi "$H_NAV_OK" "$TMPDIR_CHECK/nav-href.txt" > /dev/null
 }
 
-# url() は style 以外の属性でも資源を読み込む (SVG の fill / filter / mask / clip-path / cursor、
+# url() と image-set() は style 以外の属性でも資源を読み込む (SVG の fill / filter / mask / clip-path / cursor、
 # SMIL の to / from 等)。開始タグの任意の属性 (名前は問わない) の値 (引用符あり・なし) の中に
 #   url( + 任意の空白 + 任意の引用符 + 任意の空白 + URL の先頭形
+#   image-set( + ; { } 以外の任意の文字 + 引用符 + 任意の空白 + URL の先頭形
 # があれば違反。url(#id) や url(../x.svg#f) は URL の先頭形ではないので通る。
+# image-set の引用符は属性自身の区切りとは別の種類 (style="…image-set('https://…' 1x)")。引用符なし値では
+# どちらでもよい。属性 walker を通るため、本文中の image-set("https://…") は対象外。
 # title="url(https://…)" や data-bg="url(//…)" のような属性も違反になる (意図した過検出)。
 res_url_re() {
   _uf="url\([[:space:]]*[\"']?$HW$1"
-  printf '%s' "<[a-z][^[:space:]/>]*$HS+($H_ATTR)*$H_ANAME$HW=$HW(\"[^\"]*$_uf|'[^']*$_uf|([^[:space:]>\"'][^[:space:]>]*)?$_uf)"
+  _isd="image-set\([^;{}\"]*'$HW$1"
+  _iss="image-set\([^;{}']*\"$HW$1"
+  _isu="image-set\([^;{}[:space:]>]*[\"']$HW$1"
+  printf '%s' "<[a-z][^[:space:]/>]*$HS+($H_ATTR)*$H_ANAME$HW=$HW(\"[^\"]*($_uf|$_isd)|'[^']*($_uf|$_iss)|([^[:space:]>\"'][^[:space:]>]*)?($_uf|$_isu))"
 }
 
 if gr "リソース属性 (http(s):)" -Ei "$(res_any_re "$H_URL_R")" "$HTML_FLAT" > /dev/null \
@@ -405,22 +544,24 @@ if gr "meta content (http(s)://)" -Ei "$H_META(\"[^\"]*|'[^']*|[^[:space:]>]*)$H
 fi
 
 # inline style 内の url(https://...) / url(//...)
-# 値は引用符あり (閉じ引用符まで) でも引用符なし (空白か > まで) でもよい
-if gr "inline style の remote url()" -Ei 'style[[:space:]]*=[[:space:]]*(["'"'"'][^"'"'"']*|[^[:space:]>]*)url\([[:space:]]*["'"'"']?'"$H_FULL_R" "$HTML_FLAT" > /dev/null; then
+# 値は引用符あり (閉じ引用符まで) でも引用符なし (空白か > まで) でもよい。
+# CSS として解釈される文脈なので、CSS エスケープを解釈したコピーも読む (url(\68ttps://…))。
+if gr "inline style の remote url()" -Ei 'style[[:space:]]*=[[:space:]]*(["'"'"'][^"'"'"']*|[^[:space:]>]*)url\([[:space:]]*["'"'"']?'"$H_FULL_R" "$HTML_FLAT" "$HTML_FLAT_CSS" > /dev/null; then
   fail "remote url() found in inline style of official examples"
 fi
 
-if gr "inline style の protocol-relative url()" -Ei 'style[[:space:]]*=[[:space:]]*(["'"'"'][^"'"'"']*|[^[:space:]>]*)url\([[:space:]]*["'"'"']?'"$H_FULL_P" "$HTML_FLAT" > /dev/null; then
+if gr "inline style の protocol-relative url()" -Ei 'style[[:space:]]*=[[:space:]]*(["'"'"'][^"'"'"']*|[^[:space:]>]*)url\([[:space:]]*["'"'"']?'"$H_FULL_P" "$HTML_FLAT" "$HTML_FLAT_CSS" > /dev/null; then
   fail "protocol-relative url() found in inline style of official examples"
 fi
 
 # 上の inline style の 2 検査のあとで、style 以外の属性も含む任意の属性を検査する
 # (style の従来形は上のメッセージのまま。http: / \\ など上で拾えない形はここで拾う)。
-if gr "属性の remote url()" -Ei "$(res_url_re "$H_URL_R")" "$HTML_FLAT" > /dev/null; then
+# こちらも CSS として解釈される文脈なので、CSS エスケープを解釈したコピーも読む。
+if gr "属性の remote url()" -Ei "$(res_url_re "$H_URL_R")" "$HTML_FLAT" "$HTML_FLAT_CSS" > /dev/null; then
   fail "remote url() found in attribute of official examples"
 fi
 
-if gr "属性の protocol-relative url()" -Ei "$(res_url_re "$H_URL_P")" "$HTML_FLAT" > /dev/null; then
+if gr "属性の protocol-relative url()" -Ei "$(res_url_re "$H_URL_P")" "$HTML_FLAT" "$HTML_FLAT_CSS" > /dev/null; then
   fail "protocol-relative url() found in attribute of official examples"
 fi
 
@@ -469,6 +610,32 @@ fi
 
 if gr "data: URL の文書" -Ei "<(iframe|frame|object|embed)$HS+($H_ATTR)*(src|data)$HW=$HW[\"']?$HW$H_DATA" "$HTML_FLAT" > /dev/null; then
   fail "data: URL document found in official examples"
+fi
+
+# 8b'. <link> の data: stylesheet は official examples に置かない (内容を検査できない)。
+#    rel の値が stylesheet を空白区切りの token として含み (引用符あり・なし、大小文字は無視)、href の先頭が
+#    data: (引用符内の先頭の空白は許可) の <link>。属性の順序はどちらでもよく、どちらも属性 walker で辿る。
+#    <link rel=icon href="data:,"> や rel=stylesheetx は許可。
+H_REL_Q="(\"([^\"]*[[:space:]])?stylesheet([[:space:]][^\"]*)?\"|'([^']*[[:space:]])?stylesheet([[:space:]][^']*)?')"
+H_LINK_REL_A="rel$HW=$HW($H_REL_Q$HS*|stylesheet[[:space:]]+)"
+H_LINK_REL_B="rel$HW=$HW($H_REL_Q|stylesheet([[:space:]>]|\$))"
+H_LINK_HREF_A="href$HW=$HW[\"']?$HW$H_DATA"
+H_LINK_HREF_B="href$HW=$HW(\"$HW$H_DATA[^\"]*\"$HS*|'$HW$H_DATA[^']*'$HS*|$H_DATA[^[:space:]>]*[[:space:]]+)"
+if gr "data: URL の stylesheet (rel が先)" -Ei "<link$HS+($H_ATTR)*$H_LINK_REL_A($H_ATTR)*$H_LINK_HREF_A" "$HTML_FLAT" > /dev/null \
+  || gr "data: URL の stylesheet (href が先)" -Ei "<link$HS+($H_ATTR)*$H_LINK_HREF_B($H_ATTR)*$H_LINK_REL_B" "$HTML_FLAT" > /dev/null; then
+  fail "data: URL stylesheet found in official examples"
+fi
+
+# 8c. XML として解釈される文書型は official examples に置かない。名前空間の接頭辞・実体・処理命令が
+#    あり、ここの grep では確実に検査できない (<svg:script> や外部実体など)。.html に埋め込んだ
+#    インライン <svg> は許可し、通常どおり検査する。他の拡張子 (.md .txt .png .json 等) は対象外。
+# 探索は find -L (CSS・HTML と同じ): 名前が .svg 等のリンクも、リンク先を読むため対象にする。
+if find_any "検査できない文書型の探索" -L examples skills -type f \( \
+    -iname '*.svg' -o -iname '*.svgz' -o -iname '*.xhtml' -o -iname '*.xht' \
+    -o -iname '*.xml' -o -iname '*.xsl' -o -iname '*.xslt' \
+  \) -print; then
+  IFS= read -r UNVERIFIABLE_PATH < "$FIND_OUT"
+  fail "unverifiable document type found in official examples: $UNVERIFIABLE_PATH"
 fi
 
 # 9. src/50-forms.css の text-field :where() リストは重複箇所で同一内容に保つ
