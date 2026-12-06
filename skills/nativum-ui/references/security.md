@@ -86,9 +86,9 @@ background-image: url("https://...");
 5. コミット済みの `dist/nativum.css` と `dist/SHA256SUMS` が、現在のCSSソースを一時ディレクトリへ `build.sh` した結果とバイト一致すること (`cmp`)。`dist/` は書き換えない。不一致なら `./tools/build.sh` で再生成して `dist/` をコミットする
 6. CSSソースに remote `@import` / `url()` (`http(s)://` および `//host`) が存在しない。判定は `@import` / `url(` の直後のプロトコルだけを見るため、`data:` URI (`--nv-select-icon` の `data:image/svg+xml`) は対象外。さらに `font-family` に `url(` を含む宣言と、`url(` を含む `@font-face` も失敗にする (Web Fontの読み込み禁止)
 7. HTMLの検査対象は `examples/` と `skills/` 配下の全 `*.html` (拡張子の大小文字は無視。ディレクトリ配下を再帰的に走査する)。1件も見つからなければ失敗する。markdown (`references/` を含む) は対象外
-8. 同 HTML に `<script` / `<style` / `javascript:` / インラインイベントハンドラ (`on[a-z]+="` / `on[a-z]+='`) が存在しない
-9. 同 HTML のランタイム資源タグ (script / link / img / iframe / video / audio / source / embed / object / input / form / button / base / meta) の `src` / `href` / `data` / `srcset` / `poster` / `action` / `formaction` / `content` に `http(s)://` または `//host` が存在しない (相対パスや `action="#"` は許可)。`<meta>` の `content` 内の remote URL と、inline `style` 内の remote `url()` も失敗にする。通常の `<a href="https://...">` は対象外
-10. 同 HTML に `role="button"` / `role='button'` の div / span 再実装が存在しない
+8. 同 HTML に `<script` / `<style` / `javascript:` / インラインイベントハンドラ (`on[a-z]+="` / `on[a-z]+='`、および引用符なしの既知handler名 `onclick=alert(1)` 等) が存在しない
+9. 同 HTML のランタイム資源タグ (script / link / img / iframe / video / audio / source / embed / object / input / form / button / base / meta) の `src` / `href` / `data` / `srcset` / `poster` / `action` / `formaction` / `content` に `http(s)://` または `//host` が存在しない (値の引用符あり・なしの両方を検査する。相対パスや `action="#"` は許可)。`<meta>` の `content` 内の remote URL と、inline `style` 内の remote `url()` も引用符の有無を問わず失敗にする。通常の `<a href="https://...">` は対象外
+10. 同 HTML に `role="button"` / `role='button'` / `role=button` の div / span 再実装が存在しない
 11. text field 用の `:where()` selector list が、CSSソース内の重複箇所で同一内容であること (CSS実装の内部整合検査。新しい input type を足すときは全箇所を同一に更新する)
 
 `VERIFY OK` は上記の静的検査を通過したことであり、Security Contract 全体や実行時の非通信を証明しない。失敗した場合は出力される `VERIFY FAIL: ...` の内容に従って修正する。

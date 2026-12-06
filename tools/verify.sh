@@ -114,6 +114,8 @@ fi
 #    docs/ は走査しない。相対・同一文書の form action ("#", "/login") は許可。
 #    通常の <a href="https://..."> はランタイム資源とはみなさない。
 #    正規表現は POSIX ERE のみを使用する (\b や \s は使わない)
+#    属性値は引用符あり ("..." / '...') でも引用符なし (href=https://... のような
+#    HTML として有効な書き方) でも検査する。
 HTML_FILES="$(find examples skills -type f -iname '*.html' 2>/dev/null || true)"
 if [ -z "$HTML_FILES" ]; then
   fail "official example HTML が見つかりません"
@@ -121,28 +123,31 @@ fi
 
 # ランタイム資源タグ: script/link/img/iframe/video/audio/source/embed/object/input/form/button/base/meta
 # 属性: src/href/data/srcset/poster/action/formaction/content
+# 値の先頭の引用符は任意 (["']?)。引用符なしの値 (src=//host/x.png) も検出する。
 RES_TAGS='script|link|img|iframe|video|audio|source|embed|object|input|form|button|base|meta'
 RES_ATTRS='src|href|data|srcset|poster|action|formaction|content'
 
-if grep -rEin "<($RES_TAGS)[^>]*[[:space:]]($RES_ATTRS)[[:space:]]*=[[:space:]]*[\"']https?://" $HTML_FILES > /dev/null 2>&1; then
+if grep -rEin "<($RES_TAGS)[^>]*[[:space:]]($RES_ATTRS)[[:space:]]*=[[:space:]]*[\"']?https?://" $HTML_FILES > /dev/null 2>&1; then
   fail "remote resource attribute found in official examples"
 fi
 
-if grep -rEin "<($RES_TAGS)[^>]*[[:space:]]($RES_ATTRS)[[:space:]]*=[[:space:]]*[\"']//" $HTML_FILES > /dev/null 2>&1; then
+if grep -rEin "<($RES_TAGS)[^>]*[[:space:]]($RES_ATTRS)[[:space:]]*=[[:space:]]*[\"']?//" $HTML_FILES > /dev/null 2>&1; then
   fail "protocol-relative resource attribute found in official examples"
 fi
 
 # meta refresh の content="0;url=https://..." (属性値が https で始まらない場合)
-if grep -rEin '<meta[^>]*content[[:space:]]*=[[:space:]]*["'"'"'][^"'"'"']*https?://' $HTML_FILES > /dev/null 2>&1; then
+# 引用符あり (閉じ引用符まで) と、引用符なし (空白か > まで) の両方を見る
+if grep -rEin '<meta[^>]*content[[:space:]]*=[[:space:]]*(["'"'"'][^"'"'"']*|[^[:space:]>]*)https?://' $HTML_FILES > /dev/null 2>&1; then
   fail "remote URL found in meta content of official examples"
 fi
 
 # inline style 内の url(https://...) / url(//...)
-if grep -rEin 'style=["'"'"'][^"'"'"']*url\([[:space:]]*["'"'"']?https?://' $HTML_FILES > /dev/null 2>&1; then
+# 値は引用符あり (閉じ引用符まで) でも引用符なし (空白か > まで) でもよい
+if grep -rEin 'style[[:space:]]*=[[:space:]]*(["'"'"'][^"'"'"']*|[^[:space:]>]*)url\([[:space:]]*["'"'"']?https?://' $HTML_FILES > /dev/null 2>&1; then
   fail "remote url() found in inline style of official examples"
 fi
 
-if grep -rEin 'style=["'"'"'][^"'"'"']*url\([[:space:]]*["'"'"']?//' $HTML_FILES > /dev/null 2>&1; then
+if grep -rEin 'style[[:space:]]*=[[:space:]]*(["'"'"'][^"'"'"']*|[^[:space:]>]*)url\([[:space:]]*["'"'"']?//' $HTML_FILES > /dev/null 2>&1; then
   fail "protocol-relative url() found in inline style of official examples"
 fi
 
@@ -158,12 +163,18 @@ if grep -rEin 'javascript:' $HTML_FILES > /dev/null 2>&1; then
   fail "javascript: URL found in official examples"
 fi
 
-if grep -rEn '[[:space:]]on[a-z]+=["'"'"']' $HTML_FILES > /dev/null 2>&1; then
+# inline event handler (on*=)
+#   引用符あり: on[a-z]+=" / on[a-z]+=' (任意の on* 名)
+#   引用符なし: 一般の on[a-z]+= は once= / one= / online= のような非handler属性や本文を
+#   誤検出するため、既知の event handler 名 (EVENT_ATTRS) に限って値の引用符を問わない
+EVENT_ATTRS='abort|afterprint|animation[a-z]*|auxclick|before[a-z]+|blur|cancel|canplay|canplaythrough|change|click|close|command|contextmenu|copy|cut|dblclick|drag[a-z]*|drop|durationchange|emptied|ended|error|focus[a-z]*|formdata|hashchange|input|invalid|key[a-z]+|languagechange|load[a-z]*|message[a-z]*|mouse[a-z]+|offline|online|page[a-z]+|paste|pause|play|playing|pointer[a-z]+|popstate|progress|ratechange|reset|resize|scroll[a-z]*|seeked|seeking|select[a-z]*|slotchange|stalled|storage|submit|suspend|timeupdate|toggle|touch[a-z]+|transition[a-z]+|unload|volumechange|waiting|wheel'
+if grep -rEn "[[:space:]]on[a-z]+=[\"']|[[:space:]]on($EVENT_ATTRS)[[:space:]]*=" $HTML_FILES > /dev/null 2>&1; then
   fail "inline event handler (on*=) found in official examples"
 fi
 
-# 8. ネイティブ要素の div 再実装が存在しない (単一・二重引用符)
-if grep -rEn '<(div|span)[^>]*role[[:space:]]*=[[:space:]]*["'"'"']button["'"'"']' $HTML_FILES > /dev/null 2>&1; then
+# 8. ネイティブ要素の div 再実装が存在しない (単一・二重引用符・引用符なし)
+#    引用符なしの値は空白か > で終わる button だけ (role=buttons は対象外)
+if grep -rEn '<(div|span)[^>]*(role[[:space:]]*=[[:space:]]*["'"'"']button["'"'"']|[[:space:]]role[[:space:]]*=[[:space:]]*button([[:space:]>]|$))' $HTML_FILES > /dev/null 2>&1; then
   fail 'role="button" reimplementation found in official examples'
 fi
 
