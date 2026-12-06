@@ -85,7 +85,9 @@ javascript: URL
 remote form action / button formaction (https?:// および protocol-relative //host)
 remote resource attributes on script/link/img/iframe/video/audio/source/embed/object/
   input/form/button/base/meta (src/href/data/srcset/poster/action/formaction/content の
-  http(s):// と //host。値の引用符あり・なしの両方)。通常の <a href="https://..."> はランタイム資源とみなさない
+  http(s):// と //host。値の引用符あり・なしの両方。属性は開始タグ内で 1 つずつ辿って判定するため、
+  引用符あり値の中の >、/ による属性区切り、区切りなしで続く属性 (alt="x"src=...) も見逃さない)。
+  通常の <a href="https://..."> はランタイム資源とみなさない
 meta refresh の remote URL (引用符あり・なし)
 inline style の url() による http(s):// および // 参照 (引用符あり・なし)
 remote CSS @import / url() (http(s):// および //。大小文字無視。data: URI は対象外)

@@ -118,13 +118,16 @@ fi
 #    HTML として有効な書き方) でも検査する。
 #    タグ名・属性名は大小文字を区別しないため、HTML の grep は全て -i を付ける。
 #    タグは複数行に分けて書けるため、検査前に各ファイルを 1 行へ正規化する (下記)。
+#    タグ内の属性は [^>]* ではなく、属性を 1 つずつ辿る共通 walker (下記 H_*) で
+#    到達する。引用符あり値の中の > (alt="a>b") や、属性区切りの / (<img/src=...>)、
+#    値の直後に区切りなしで続く属性 (alt="x"src=...) があっても取りこぼさない。
 HTML_FILES="$(find examples skills -type f -iname '*.html' 2>/dev/null || true)"
 if [ -z "$HTML_FILES" ]; then
   fail "official example HTML が見つかりません"
 fi
 
 # 検査用の正規化コピー: ファイルごとに CR/LF/TAB を空白へ置き換えて 1 行にする。
-#   これでタグが複数行に分かれていても [^>]* で区切った 1 つの正規表現が全体にマッチする。
+#   これでタグが複数行に分かれていても 1 つの正規表現が全体にマッチする。
 #   ファイルごとに 1 行 (echo で改行を足す) とし、別ファイルのタグ同士は連結しない。
 #   以降の HTML 検査は $HTML_FILES ではなくこの $HTML_FLAT を対象にする。
 HTML_FLAT="$TMPDIR_CHECK/html-flat.txt"
@@ -134,23 +137,41 @@ for f in $HTML_FILES; do
   echo >> "$HTML_FLAT"
 done
 
+# 開始タグの属性 walker (全ての「タグ内の属性」検査で共有する):
+#   <タグ名 区切り ($H_ATTR)* 目的の属性名 = ... の形で、整形式の属性を 1 つずつ辿る。
+#   HTML tokenizer に合わせて次のように読む。
+#   - 属性名: 空白・/ ・> ・= 以外の並び (引用符も名前の一部になる: <img "x" src=...>)
+#   - 値は "..." / '...' / 引用符なしのいずれか。引用符あり値は 1 つの値として読み飛ばすので、
+#     title="a>b" や title="set onwards=5" の中身は属性として扱われない。
+#   - 引用符なし値: 先頭は引用符・空白・> 以外、以降は空白と > 以外 (alt=a"b のように
+#     2 文字目以降の引用符は値の一部)。終わりは空白 (/ は値の一部なので a/onclick=x は
+#     1 つの値)。
+#   区切りは空白と / (HTML は <a/onclick=x> も属性区切りとして扱う)。
+#   引用符あり値の直後は区切りなしで次の属性が続いてよい (class="x"onclick=x)。
+HS='[[:space:]/]'
+HW='[[:space:]]*'
+H_ANAME="[^[:space:]/>=]+"
+H_QVAL="(\"[^\"]*\"|'[^']*')"
+H_UVAL="[^[:space:]>\"'][^[:space:]>]*"
+H_ATTR="$H_ANAME($HS+|$HW=$HW$H_QVAL$HS*|$HW=$HW$H_UVAL[[:space:]]+)"
+
 # ランタイム資源タグ: script/link/img/iframe/video/audio/source/embed/object/input/form/button/base/meta
 # 属性: src/href/data/srcset/poster/action/formaction/content
 # 値の先頭の引用符は任意 (["']?)。引用符なしの値 (src=//host/x.png) も検出する。
 RES_TAGS='script|link|img|iframe|video|audio|source|embed|object|input|form|button|base|meta'
 RES_ATTRS='src|href|data|srcset|poster|action|formaction|content'
 
-if grep -Ei "<($RES_TAGS)[^>]*[[:space:]]($RES_ATTRS)[[:space:]]*=[[:space:]]*[\"']?https?://" "$HTML_FLAT" > /dev/null 2>&1; then
+if grep -Ei "<($RES_TAGS)$HS+($H_ATTR)*($RES_ATTRS)$HW=$HW[\"']?https?://" "$HTML_FLAT" > /dev/null 2>&1; then
   fail "remote resource attribute found in official examples"
 fi
 
-if grep -Ei "<($RES_TAGS)[^>]*[[:space:]]($RES_ATTRS)[[:space:]]*=[[:space:]]*[\"']?//" "$HTML_FLAT" > /dev/null 2>&1; then
+if grep -Ei "<($RES_TAGS)$HS+($H_ATTR)*($RES_ATTRS)$HW=$HW[\"']?//" "$HTML_FLAT" > /dev/null 2>&1; then
   fail "protocol-relative resource attribute found in official examples"
 fi
 
 # meta refresh の content="0;url=https://..." (属性値が https で始まらない場合)
 # 引用符あり (閉じ引用符まで) と、引用符なし (空白か > まで) の両方を見る
-if grep -Ei '<meta[^>]*content[[:space:]]*=[[:space:]]*(["'"'"'][^"'"'"']*|[^[:space:]>]*)https?://' "$HTML_FLAT" > /dev/null 2>&1; then
+if grep -Ei "<meta$HS+($H_ATTR)*content$HW=$HW(\"[^\"]*|'[^']*|[^[:space:]>]*)https?://" "$HTML_FLAT" > /dev/null 2>&1; then
   fail "remote URL found in meta content of official examples"
 fi
 
@@ -180,19 +201,8 @@ fi
 #   (a) 値が引用符あり: on[a-z]+ = " / ' はどこに現れても検出する (任意の on* 名・大小文字無視)
 #   (b) 値が引用符なし: 一般の on[a-z]+= は once= / one= / online= のような非handler属性や
 #       本文・属性値の中の文字列と区別できないため、開始タグの「属性位置」にある場合だけ検出する。
-#       <タグ名 (属性 (= (値))?)* on[a-z]+ = の形で、整形式の属性を 1 つずつ辿る。
-#       値は "..." / '...' / 引用符なし (空白・> ・引用符を含まない) のいずれか。
-#       引用符あり値の中身は 1 つの値として読み飛ばすため、title="set onwards=5" の
-#       ような属性値の中の文字列は属性として扱われず、本文 (> のあと) も対象外。
+#       上の属性 walker で on[a-z]+ = の手前まで辿る。本文 (> のあと) は対象外。
 #       handler 名の一覧は持たない (onsecuritypolicyviolation= 等も検出する)。
-#   区切りは空白と / (HTML は <a/onclick=x> も属性区切りとして扱う)。
-#   引用符あり値の直後は区切りなしで次の属性が続いてよい (class="x"onclick=x)。
-HS='[[:space:]/]'
-HW='[[:space:]]*'
-H_ANAME="[^[:space:]/>=\"']+"
-H_QVAL="(\"[^\"]*\"|'[^']*')"
-H_UVAL="[^[:space:]>\"']+"
-H_ATTR="$H_ANAME($HS+|$HW=$HW$H_QVAL$HS*|$HW=$HW$H_UVAL$HS+)"
 if grep -Ei "[[:space:]/\"']on[a-z]+$HW=$HW[\"']" "$HTML_FLAT" > /dev/null 2>&1 \
   || grep -Ei "<[a-z][^[:space:]/>]*$HS+($H_ATTR)*on[a-z]+$HW=" "$HTML_FLAT" > /dev/null 2>&1; then
   fail "inline event handler (on*=) found in official examples"
@@ -201,7 +211,9 @@ fi
 # 8. ネイティブ要素の div 再実装が存在しない (単一・二重引用符・引用符なし)
 #    引用符なしの値は空白か > で終わる button だけ (role=buttons は対象外)
 #    大小文字は区別しない (<DIV ROLE=BUTTON>)。タグは正規化コピーで複数行も検査する。
-if grep -Ei '<(div|span)[^>]*(role[[:space:]]*=[[:space:]]*["'"'"']button["'"'"']|[[:space:]]role[[:space:]]*=[[:space:]]*button([[:space:]>]|$))' "$HTML_FLAT" > /dev/null 2>&1; then
+#    role は属性 walker で属性名として到達するため、data-role="button" や title 内の
+#    role=button は対象外。
+if grep -Ei "<(div|span)$HS+($H_ATTR)*role$HW=$HW(\"button\"|'button'|button([[:space:]>]|\$))" "$HTML_FLAT" > /dev/null 2>&1; then
   fail 'role="button" reimplementation found in official examples'
 fi
 
