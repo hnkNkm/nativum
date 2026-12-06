@@ -12,7 +12,8 @@
 # ただし GitHub Actions (環境変数 GITHUB_ACTIONS=true) では厳格モードになり .git だけを prune する (下記)。
 # HTML (*.html *.htm *.shtml)・CSS (*.css)・XML として解釈される文書型 (svg 等) の検査は、公式ルート
 # (HTML・XML は examples/ skills/、CSS は src/ examples/ skills/。リンクを辿る) と、リポジトリ全体
-# (JS 探索と同じ prune。リンクは辿らない) の和集合を対象にする (下記 scan_set)。markdown は対象外。
+# (JS 探索と同じ prune。リンクは辿らない) の和集合を対象にする (下記 scan_set)。markdown (*.md *.markdown) は、コード
+# (fenced code・inline code span) を空白にしたコピーを同じ HTML の検査にかける (下記 7b の MD_AWK / md_set)。
 # 拡張子がそれ以外のファイルは先頭を見て markup か判定し、HTML として検査する / 検査できない文書型として
 # fail にする (下記 sniff_set)。HTML・CSS の対象は NUL バイトを含んではならない (nul_check)。
 #
@@ -497,7 +498,7 @@ done
 # 7a. 拡張子に依らない内容判定 (HTML として解釈されるファイルの検出) の部品。
 #   ブラウザや Content-Type を付けないサーバは、拡張子が何であれ先頭が markup のファイルを HTML として解釈する
 #   (docs/x.txt、拡張子なしの examples/page、x.php …)。拡張子で HTML / CSS / XML と判るファイルと markdown
-#   (md markdown。文書が禁止 markup を例として引用するため走査しない。ブラウザも描画しない) を除く全てのファイルの
+#   (md markdown。7b が別に扱う: コードを除いたコピーを HTML として検査する) を除く全てのファイルの
 #   先頭 1024 バイトを見て分類する。
 #   - NUL バイトと BOM のバイト (EF BB BF / FF FE / FE FF を成す 0xEF 0xBB 0xBF 0xFF 0xFE) を tr で除き
 #     (UTF-16 のページは NUL が挟まる。nul_check が後でそのファイルを拒否する。UTF-8 では 0xFF 0xFE は現れず、
@@ -606,6 +607,360 @@ sniff_set() {
   done
 }
 
+# 7b. markdown (*.md *.markdown) の部品。
+#   CommonMark を実装する renderer は raw HTML をそのまま通すため、.md に書いた <script> や <img src=https://…> は描画時に生きた markup
+#   になり、link が出力する <a href="…"> の " は、直前の未完のタグの属性値を閉じうる。そこで markdown には raw HTML を一切置かせない
+#   (コメントを含む。コードの中は除く)。規則 H: 除去後の各行 (fence として空白にした行を除く) で、< の直後が ASCII 英字・/・!・? のものは、
+#   その位置が autolink (<scheme:…> か <user@host>) でなければ違反。最初の行番号を FLAG のファイルへ書き、呼び出し側が fail にする。
+#   健全性の根拠: raw HTML は必ず「コードの外の < + 英字 / ! ?」で始まる。ここで認識するコードは CommonMark のコードの部分集合
+#   (下記の fence と inline の規則) なので、そのような < は除去後も残って H が見る。code span より左の < を隠しうる構造 (link の
+#   destination・label、bare URL、表のセルの境界、バックスラッシュ、閉じのない ` の連続) は全て poisoned にする。
+#   モデルは CommonMark + GFM (表・bare autolink)。kramdown・MDX 等の方言は扱わない。コードと認識できなかった引用は誤検出になり、
+#   文書を書き換えて直す (検査を緩めない)。規則は次のとおり。
+#   - 前処理: 1 行目が UTF-8 BOM (BOM を外して分析) か、行の途中に CR があるファイルは dead (その行からファイル末尾まで何も除去せず、
+#     fence も認識しない。H と画像は dead でも動く)。行末の CR は読み飛ばして戻す。1 行目が --- なら、次の --- か ... の行まで
+#     (なければ末尾まで) は front matter で、その中の fence-like は dead。
+#   - fence-like: 先頭の空白 > * + - 数字 . ) の並びを読み飛ばした後が 3 個以上の ` か ~。認識する開き (F) は、読み飛ばした部分が
+#     0〜3 個の空白だけで、` の fence は info string に ` を含まないもの。それ以外の fence-like は dead。
+#   - FENCE: 空白行は空白にする。閉じ (開き以上の同じ文字だけの行) は、先頭が 0〜3 個の空白で、開きの字下げ k が 1 以下か、閉じの
+#     字下げが k 以上のとき空白にして終わる。それ以外の閉じ (字下げ 4 個以上・TAB・k 未満) は dead。他の行は、k が 2 以上で字下げが
+#     k 未満 (先頭の TAB は 4 個以上) なら dead、そうでなければ空白にする。閉じなければ末尾まで。dead になった行は通常の行として扱う。
+#   - inline code span: 連続する非空行を 1 グループとして処理する。左から右へ、LINK (]( … ) と ][ … ])・バックスラッシュ直後・
+#     bare URL (://、www. を含む語) の直後の ` は poisoned (グループの残りは除去しない)。それ以外は同じ行の次の「ちょうど n 個」で
+#     閉じ、なければ poisoned。表のグループ (- : | 空白だけの行を含む。| は不要) では、エスケープされていない | に先に当たったら閉じなし。
+#   - 画像と destination: 除去後の行を順に読み、![ の後 (空白行と fence 行で解除) の ]( と、画像があるファイルの ]: は、後ろの先頭の語を
+#     <img src="…"> として出力の末尾に追加する (バックスラッシュを除いたものも)。全ての ]( と ]: の後ろの語がバックスラッシュを含むなら
+#     <a href="…"> (バックスラッシュを除いたもの) も追加する (CommonMark は destination のバックスラッシュを外すので、javascript\: が
+#     javascript: の href になる)。既存の resource 属性と javascript: の検査がそれを判定する。語は後ろが空なら次の行 (行頭の > の後ろ) から取る。
+#   awk は LC_ALL=C。BSD awk / gawk / mawk のどれでも同じ結果になる機能だけで書く (interval 式・gensub・strtonum は使わない)。
+MD_AWK='
+BEGIN {
+  SP = " "; sq = sprintf("%c", 39); dq = "\""
+  AL = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz"
+  SKIP = " \t>*+-0123456789.)"
+  BOM = "\357\273\277"
+  mode = 0; gc = 0; dead = 0; nh = 0; nd = 0; na = 0; uline = 0
+}
+{ src[NR] = $0 }
+function alp(c) { return c != "" && index(AL, c) > 0 }
+function blankp(s) { return s ~ /^[ \t]*$/ }
+function spaces(n) { while (length(SP) < n) SP = SP SP; return substr(SP, 1, n) }
+function lsp(s,   k) { k = 0; while (substr(s, k + 1, 1) == " ") k++; return k }
+function indent(s,   k) { k = lsp(s); if (substr(s, k + 1, 1) == "\t") return 99; return k }
+function skipn(t,   i) {
+  i = 1
+  while (i <= length(t) && index(SKIP, substr(t, i, 1)) > 0) i++
+  return i
+}
+function fencelike(t,   i, s, c, m, pre) {
+  i = skipn(t); s = substr(t, i); c = substr(s, 1, 1)
+  if (c != "`" && c != "~") return 0
+  m = 0; while (substr(s, m + 1, 1) == c) m++
+  if (m < 3) return 0
+  pre = substr(t, 1, i - 1); flok = 0
+  if (pre ~ /^ *$/ && length(pre) <= 3 && (c == "~" || index(substr(s, m + 1), "`") == 0)) {
+    flok = 1; fk = length(pre); fc = c; fn = m
+  }
+  return 1
+}
+function closerlike(t,   s, m) {
+  s = t; sub(/^[ \t]*/, "", s)
+  m = 0; while (substr(s, m + 1, 1) == fc) m++
+  if (m < fn) return 0
+  return substr(s, m + 1) ~ /^[ \t]*$/
+}
+function die() { flush(); dead = 1 }
+function scan(s,   i, len, c, d, m, j, m2, r, done, found, bs, q, p, w) {
+  len = length(s); i = 1; done = 0; r = ""
+  while (i <= len && !poisoned) {
+    c = substr(s, i, 1)
+    if (lk != "") {
+      if (c == "`") poisoned = 1
+      else if (c == "\\") i++
+      else if (lkq != "") { if (c == lkq) lkq = "" }
+      else if (c != " " && c != "\t") {
+        if (lk == ")" && lkfirst && c == "<") lkq = ">"
+        else if (c == dq || c == sq) lkq = c
+        else if (lk == ")" && c == "(") lkd++
+        else if (c == lk) { if (lkd > 0) lkd--; else lk = "" }
+        lkfirst = 0
+      }
+      i++
+      continue
+    }
+    if (c == "]") {
+      d = substr(s, i + 1, 1)
+      if (d == "(") { lk = ")"; lkd = 0; lkq = ""; lkfirst = 1; i += 2; continue }
+      if (d == "[") { lk = "]"; lkd = 0; lkq = ""; lkfirst = 0; i += 2; continue }
+    }
+    if (c == "`") {
+      m = 1; while (substr(s, i + m, 1) == "`") m++
+      if (i > 1 && substr(s, i - 1, 1) == "\\") { poisoned = 1; continue }
+      p = i - 1
+      while (p > done && substr(s, p, 1) != " " && substr(s, p, 1) != "\t") p--
+      w = tolower(substr(s, p + 1, i - p - 1))
+      if (index(w, "://") > 0 || index(w, "www.") > 0) { poisoned = 1; continue }
+      j = i + m; found = 0
+      while (j <= len) {
+        d = substr(s, j, 1)
+        if (d == "`") {
+          m2 = 1; while (substr(s, j + m2, 1) == "`") m2++
+          if (m2 == m) { found = 1; break }
+          j += m2
+        } else {
+          if (tbl && d == "|") {
+            bs = 0; q = j - 1
+            while (q >= 1 && substr(s, q, 1) == "\\") { bs++; q-- }
+            if (bs % 2 == 0) break
+          }
+          j++
+        }
+      }
+      if (!found) { poisoned = 1; continue }
+      r = r substr(s, done + 1, i - done - 1) spaces(j + m - i)
+      done = j + m - 1; i = done + 1
+      continue
+    }
+    i++
+  }
+  return r substr(s, done + 1)
+}
+function flush(   i, p) {
+  if (gc == 0) return
+  tbl = 0
+  for (i = 1; i <= gc; i++) {
+    p = gl[i]; sub(/^[ \t>]+/, "", p)
+    if (p != "" && p ~ /^[-:| \t]*$/ && index(p, "-") > 0) { tbl = 1; break }
+  }
+  poisoned = 0; lk = ""; lkd = 0; lkq = ""; lkfirst = 0
+  for (i = 1; i <= gc; i++) out[gn[i]] = scan(gl[i])
+  gc = 0
+}
+function doline(n, t,   ind, cl, ok) {
+  if (mode == 1) {
+    ind = indent(t)
+    if (blankp(t)) { out[n] = spaces(length(t)); fenceln[n] = 1; return }
+    cl = closerlike(t)
+    if (cl) ok = (ind <= 3 && (fk <= 1 || ind >= fk))
+    else ok = !(fk >= 2 && ind < fk)
+    if (ok) {
+      out[n] = spaces(length(t)); fenceln[n] = 1
+      if (cl) mode = 0
+      return
+    }
+    die(); mode = 0
+  }
+  if (blankp(t)) { flush(); out[n] = t; return }
+  if (fencelike(t)) {
+    if (flok && !dead && n > fmend) {
+      flush(); out[n] = spaces(length(t)); fenceln[n] = 1; mode = 1
+      return
+    }
+    if (!dead) die()
+    out[n] = t
+    return
+  }
+  if (dead) { out[n] = t; return }
+  gc++; gl[gc] = t; gn[gc] = n
+}
+function hline(s,   i, p, d, r) {
+  i = 1
+  while ((p = index(substr(s, i), "<")) > 0) {
+    i += p - 1
+    d = substr(s, i + 1, 1)
+    if (d == "/" || d == "!" || d == "?" || alp(d)) {
+      r = substr(s, i)
+      if (!match(r, /^<[A-Za-z][A-Za-z0-9+.-]+:[^ \t<>`]*>/) && !match(r, /^<[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+>/)) return 1
+    }
+    i++
+  }
+  return 0
+}
+function gethead(n, rest,   s, m, i) {
+  s = rest; sub(/^[ \t\r]+/, "", s)
+  if (s == "" || s == "<") {
+    m = n + 1
+    while (m <= NR && fenceln[m]) m++
+    if (m > NR || ob[m]) return ""
+    s = out[m]; sub(/^[ \t\r>]+/, "", s)
+  }
+  if (substr(s, 1, 1) == "<") s = substr(s, 2)
+  i = 1
+  while (i <= length(s) && index(" \t\r)>", substr(s, i, 1)) == 0) i++
+  return substr(s, 1, i - 1)
+}
+function imgpass(   n, s, i, two, h, seen) {
+  seen = 0; anyimg = 0
+  for (n = 1; n <= NR; n++) {
+    if (fenceln[n] || ob[n]) { seen = 0; continue }
+    s = out[n]
+    for (i = 1; i <= length(s); i++) {
+      two = substr(s, i, 2)
+      if (two == "![") { seen = 1; anyimg = 1 }
+      else if (two == "](") {
+        h = gethead(n, substr(s, i + 2))
+        if (h != "") { if (seen) hd[++nh] = h; if (index(h, "\\") > 0) ah[++na] = h }
+      }
+      else if (two == "]:") {
+        h = gethead(n, substr(s, i + 2))
+        if (h != "") { dd[++nd] = h; if (index(h, "\\") > 0) ah[++na] = h }
+      }
+    }
+  }
+}
+function emita(h,   c) {
+  c = h; gsub(/["<>]/, "", c); gsub(/\\/, "", c)
+  if (c != "") print "<a href=\"" c "\">"
+}
+function emit(h,   c, b) {
+  c = h; gsub(/["<>]/, "", c)
+  if (c == "") return
+  print "<img src=\"" c "\">"
+  b = c; gsub(/\\/, "", b)
+  if (b != c) print "<img src=\"" b "\">"
+}
+END {
+  bom1 = 0
+  if (NR >= 1 && index(src[1], BOM) == 1) { dead = 1; bom1 = 1 }
+  for (n = 1; n <= NR; n++) {
+    t = src[n]
+    if (n == 1 && bom1) t = substr(t, length(BOM) + 1)
+    tl = length(t)
+    if (tl > 0 && substr(t, tl, 1) == "\r") { t = substr(t, 1, tl - 1); cr[n] = 1 }
+    if (index(t, "\r") > 0) dead = 1
+    tt[n] = t; ob[n] = blankp(t)
+  }
+  fmend = 0
+  if (NR >= 1 && tt[1] ~ /^---[ \t]*$/) {
+    fmend = NR
+    for (n = 2; n <= NR; n++) if (tt[n] ~ /^(---|\.\.\.)[ \t]*$/) { fmend = n; break }
+  }
+  for (n = 1; n <= NR; n++) doline(n, tt[n])
+  flush()
+  imgpass()
+  for (n = 1; n <= NR; n++) if (!fenceln[n] && hline(out[n])) { uline = n; break }
+  for (n = 1; n <= NR; n++) print (n == 1 && bom1 ? BOM : "") out[n] (cr[n] ? "\r" : "")
+  for (i = 1; i <= nh; i++) emit(hd[i])
+  if (anyimg) for (i = 1; i <= nd; i++) emit(dd[i])
+  for (i = 1; i <= na; i++) emita(ah[i])
+  if (uline) print uline > FLAG
+  close(FLAG)
+}
+'
+
+
+# md_strip_run <検査名> <入力> <出力>: MD_AWK で入力のコードを空白にして出力へ書く。規則 H の違反の行番号は $MD_FLAG へ書かれる
+# (先に空にする。書けなければ内部エラー)。awk の失敗は内部エラー。
+MD_FLAG="$TMPDIR_CHECK/md-flag.txt"
+md_strip_run() {
+  _ms_st=0
+  true 2> "$TMPDIR_CHECK/tool.err" > "$MD_FLAG" || _ms_st=$?
+  if [ "$_ms_st" -ne 0 ]; then
+    tool_error "$1 (フラグファイルの初期化)" 書き込み "$_ms_st" "$TMPDIR_CHECK/tool.err"
+  fi
+  LC_ALL=C awk -v FLAG="$MD_FLAG" "$MD_AWK" "$2" > "$3" 2> "$TMPDIR_CHECK/tool.err" || _ms_st=$?
+  if [ "$_ms_st" -ne 0 ]; then
+    tool_error "$1" awk "$_ms_st" "$TMPDIR_CHECK/tool.err"
+  fi
+}
+
+# 自己テスト: 固定の markdown を除去して期待 (_ は空白。入力は _ を含まない) と規則 H の行番号を比べる。
+#   md_selftest <名前> <期待する規則 H の行番号 (違反なしは空)>。入力は $MD_SAMPLE_IN、期待は $MD_SAMPLE_RAW。
+MD_SAMPLE_IN="$TMPDIR_CHECK/md-sample-in.txt"
+MD_SAMPLE_RAW="$TMPDIR_CHECK/md-sample-want-raw.txt"
+MD_SAMPLE_WANT="$TMPDIR_CHECK/md-sample-want.txt"
+MD_SAMPLE_GOT="$TMPDIR_CHECK/md-sample-got.txt"
+md_selftest() {
+  _ms_st=0
+  tr '_' ' ' < "$MD_SAMPLE_RAW" > "$MD_SAMPLE_WANT" 2> "$TMPDIR_CHECK/tool.err" || _ms_st=$?
+  if [ "$_ms_st" -ne 0 ]; then
+    tool_error "markdown のコード除去の自己テスト ($1。期待の生成)" tr "$_ms_st" "$TMPDIR_CHECK/tool.err"
+  fi
+  md_strip_run "markdown のコード除去の自己テスト ($1)" "$MD_SAMPLE_IN" "$MD_SAMPLE_GOT"
+  _ms_flag=""
+  if [ -s "$MD_FLAG" ]; then
+    IFS= read -r _ms_flag < "$MD_FLAG"
+  fi
+  if ! cmp -s "$MD_SAMPLE_WANT" "$MD_SAMPLE_GOT" || [ "$_ms_flag" != "$2" ]; then
+    fail "内部エラー: markdown のコード除去の自己テスト ($1) が期待と一致しません (この環境の awk では markdown のコードを正しく扱えず、検査を行えません)"
+  fi
+}
+printf '%s\n' \
+  'a `<s>` b ``x`y`` c' '' '```html' '<s> `' '   ```' '' '1. a' '' \
+  '   ```sh' '   <s>' '   ```' '' '`a` `' '`b`' '' '| a | b |' \
+  '|---|---|' '| `x` | `y | z` |' '' '[l](`)`b`)' '' 'a' ':-:' '`b | `' \
+  '' 'see https://x.example/`b` end' '' '~~~' '```' '~~~' '`q`' '````' \
+  '```' '````' '`w`' '```' '`unclosed' > "$MD_SAMPLE_IN"
+printf '%s\n' \
+  'a_______b_________c' '' '_______' '_____' '______' '' '1._a' '' \
+  '________' '______' '______' '' '____`' '`b`' '' '|_a_|_b_|' \
+  '|---|---|' '|_____|_`y_|_z`_|' '' '[l](`)`b`)' '' 'a' ':-:' '`b_|_`' \
+  '' 'see_https://x.example/`b`_end' '' '___' '___' '___' '___' '____' \
+  '___' '____' '___' '___' '_________' > "$MD_SAMPLE_RAW"
+md_selftest "通常 (fence・list の fence・span・poison・LINK・表・bare URL。コードの中の < は違反でない)" ""
+printf '%s\n' \
+  'x' '' 'text <b>y</b> z' > "$MD_SAMPLE_IN"
+printf '%s\n' \
+  'x' '' 'text_<b>y</b>_z' > "$MD_SAMPLE_RAW"
+md_selftest "コードの外の < + 英字 (規則 H)" "3"
+printf '%s\n' \
+  '<https://example.com/a> and <dev@example.com>' '' 'a < b, 1 <2, <3' > "$MD_SAMPLE_IN"
+printf '%s\n' \
+  '<https://example.com/a>_and_<dev@example.com>' '' 'a_<_b,_1_<2,_<3' > "$MD_SAMPLE_RAW"
+md_selftest "autolink と < の後ろが英字でないものは違反でない" ""
+printf '%s\n' \
+  '`a` `' '`<s>`' > "$MD_SAMPLE_IN"
+printf '%s\n' \
+  '____`' '`<s>`' > "$MD_SAMPLE_RAW"
+md_selftest "poisoned の行の < (規則 H)" "2"
+printf '%s\n' \
+  '```' '    ```' '`<s>`' > "$MD_SAMPLE_IN"
+printf '%s\n' \
+  '___' '____```' '`<s>`' > "$MD_SAMPLE_RAW"
+md_selftest "dead の後の < (規則 H)" "3"
+printf '%s\n' \
+  '---' 'a: |' '```' '---' '`<s>`' > "$MD_SAMPLE_IN"
+printf '%s\n' \
+  '---' 'a:_|' '```' '---' '`<s>`' > "$MD_SAMPLE_RAW"
+md_selftest "front matter の中の fence-like は dead" "5"
+printf '%s\n' \
+  '![x](https://e.example/a.png) `y`' '' '![z](https\://e.example/d.png)' '' '![r]' '' '[r]:' '  <https://e.example/b.png>' \
+  '' '[l](https://e.example/c)' > "$MD_SAMPLE_IN"
+printf '%s\n' \
+  '![x](https://e.example/a.png)____' '' '![z](https\://e.example/d.png)' '' '![r]' '' '[r]:' '__<https://e.example/b.png>' \
+  '' '[l](https://e.example/c)' '<img_src="https://e.example/a.png">' '<img_src="https\://e.example/d.png">' '<img_src="https://e.example/d.png">' '<img_src="https://e.example/b.png">' '<a_href="https://e.example/d.png">' > "$MD_SAMPLE_RAW"
+md_selftest "markdown の画像と参照定義" ""
+printf '%s\n' \
+  '[x](javascript\:a(1))' '' '[x]: java&#115;cript\:b' '' '[y](a\-b.html)' '' '> [z](' '> javascript\:c)' > "$MD_SAMPLE_IN"
+printf '%s\n' \
+  '[x](javascript\:a(1))' '' '[x]:_java&#115;cript\:b' '' '[y](a\-b.html)' '' '>_[z](' '>_javascript\:c)' \
+  '<a_href="javascript:a(1">' '<a_href="java&#115;cript:b">' '<a_href="a-b.html">' '<a_href="javascript:c">' > "$MD_SAMPLE_RAW"
+md_selftest "destination のバックスラッシュ (次の行の > の後ろも)" ""
+printf '\357\273\277# t\n\n`x`\n' > "$MD_SAMPLE_IN"
+printf '\357\273\277# t\n\n`x`\n' > "$MD_SAMPLE_RAW"
+md_selftest "BOM は dead (行頭の BOM を壊さない)" ""
+
+# md_set: markdown の検査対象を MD_LIST へ書く。scan_set / sniff_set と同じ形: (A) 公式ルート examples skills を find -L で、
+#   (B) リポジトリ全体を、内容判定 (sniff_set) と同じ prune (SNIFF_PRUNE。ローカルでは先頭が . の最上位エントリを全て除外する:
+#   .omp/ のようなローカルのツール状態は任意の markdown を持ちうる。厳格モードは .git だけ) でリンクを辿らず、[ -f ] で絞って。
+MD_OFFICIAL="$TMPDIR_CHECK/md-official.txt"
+MD_REPO="$TMPDIR_CHECK/md-repo.txt"
+MD_LIST="$TMPDIR_CHECK/md-list.txt"
+MD_STRIPPED="$TMPDIR_CHECK/md-stripped.txt"
+md_set() {
+  find_run "markdown 検査対象の探索 (公式ルート)" -L examples skills -type f \( -iname '*.md' -o -iname '*.markdown' \)
+  cp "$FIND_OUT" "$MD_OFFICIAL"
+  find_run "markdown 検査対象の探索 (リポジトリ全体)" . \( -path "$SNIFF_PRUNE" \) -prune -o \
+    \( -type f -o -type l \) \( -iname '*.md' -o -iname '*.markdown' \) -print
+  : > "$MD_REPO"
+  while IFS= read -r _md_p; do
+    if [ -f "$_md_p" ]; then
+      printf '%s\n' "${_md_p#./}" >> "$MD_REPO"
+    fi
+  done < "$FIND_OUT"
+  sort_union "markdown 検査対象の和集合" "$MD_LIST" "$MD_OFFICIAL" "$MD_REPO"
+}
+
 # 7. remote / 実行可能 markup が存在しない (HTML — examples/ skills/ とリポジトリ全体の全 *.html / *.htm / *.shtml)
 #    相対・同一文書の form action ("#", "/login") は許可。
 #    通常の <a href="https://..."> はランタイム資源とはみなさない。
@@ -627,7 +982,7 @@ if [ ! -s "$SCAN_OFFICIAL" ]; then
   fail "official example HTML が見つかりません"
 fi
 # 拡張子が HTML でないファイルも、先頭が markup なら HTML として検査する (7a)。除外するのは名前で扱いが決まる拡張子
-# (HTML・CSS・XML として解釈される文書型) と markdown。XML 宣言・サーバ側スクリプトで始まるものは 8c で fail にする。
+# (HTML・CSS・XML として解釈される文書型) と markdown (7b で別に検査する)。XML 宣言・サーバ側スクリプトで始まるものは 8c で fail にする。
 sniff_set "markup 判定の探索" "src examples skills" \
   -iname '*.html' -o -iname '*.htm' -o -iname '*.shtml' -o -iname '*.css' \
   -o -iname '*.svg' -o -iname '*.svgz' -o -iname '*.xhtml' -o -iname '*.xht' \
@@ -653,6 +1008,25 @@ for f in $HTML_FILES; do
   flatten_run "HTML の正規化" "$HTML_DEC" "$HTML_FLAT"
   decode_run "HTML の文字参照・CSS エスケープデコード" 1 1 "$f" "$HTML_DEC"
   flatten_run "HTML の正規化 (CSS エスケープ解釈後)" "$HTML_DEC" "$HTML_FLAT_CSS"
+done
+
+# markdown (7b): コードを空白にしたコピーを、HTML のファイルと同じ手順 (デコード → 1 行化) で同じ 2 つのコピーへ追記する。
+# markdown に raw HTML は置かせない (規則 H) ので、ここで fail にする。以降の HTML 検査は、画像と destination の合成行と、
+# コードの外のテキスト (javascript: 等) を見る。探索は md_set (公式ルートと、内容判定と同じ prune のリポジトリ全体)。
+# 一覧は未クォートで反復する (ファイル名に空白を含めない前提)。
+md_set
+MD_FILES="$(cat "$MD_LIST")"
+for f in $MD_FILES; do
+  nul_check "markdown の NUL バイト" "$f"
+  md_strip_run "markdown のコード除去" "$f" "$MD_STRIPPED"
+  if [ -s "$MD_FLAG" ]; then
+    IFS= read -r MD_HLINE < "$MD_FLAG"
+    fail "raw HTML found in markdown: $f:$MD_HLINE"
+  fi
+  decode_run "markdown の文字参照デコード" 1 0 "$MD_STRIPPED" "$HTML_DEC"
+  flatten_run "markdown の正規化" "$HTML_DEC" "$HTML_FLAT"
+  decode_run "markdown の文字参照・CSS エスケープデコード" 1 1 "$MD_STRIPPED" "$HTML_DEC"
+  flatten_run "markdown の正規化 (CSS エスケープ解釈後)" "$HTML_DEC" "$HTML_FLAT_CSS"
 done
 
 # 開始タグの属性 walker (全ての「タグ内の属性」検査で共有する):
@@ -861,6 +1235,17 @@ fi
 #    <!-- #region -->、<!--# x -->、条件付きコメント <!--[if IE]> は許可。
 if gr "server-side include" -Ei '<!--#[a-z]' "$HTML_FLAT" > /dev/null; then
   fail "server-side include directive found in official examples"
+fi
+
+# 8b''. (続き) server-side template tag は official examples に置かない。サーバが解釈するコードで、ここでは内容を検査できない。
+#    (a) 正規化コピー上の <? と <% (リテラル): <?php … ?> / <?= … ?> / <% … %>。コード例の &lt;?php は < が
+#        デコードされないので無害に残る。.html が <?xml 宣言で始まる場合もこの検査で fail になる (意図した動作)。
+#    (b) HTML の検査対象 ($HTML_FILES。markdown は含まない) の生のテキストの {{ と {% (Liquid / Jinja / Twig / Go 等)。
+#        テンプレートエンジンはソースを読むので、正規化・デコードしたコピーではなく生のファイルを見る
+#        (コード例の &#123;&#123; は通る)。
+if gr "server-side template tag" -E '<[?%]' "$HTML_FLAT" > /dev/null \
+  || gr "server-side template 構文 ({{ / {%)" -E '\{[{%]' $HTML_FILES > /dev/null; then
+  fail "server-side template tag found in official examples"
 fi
 
 # 8b'''. stylesheet の <link> の href は .css で終わること (? / # 以降と、引用符内の前後の空白は許容)。
