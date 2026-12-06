@@ -172,7 +172,7 @@ Mostly Conventional Commits with a scope (`fix(css): …`, `docs(dialog): …`, 
 
 There are no unit tests, no test framework, no linter or formatter, and no coverage target. QA is the CI gate plus a real-browser check.
 
-`tools/verify.sh` prints `VERIFY OK — …` or `VERIFY FAIL: <reason>`; it stops at the first failure:
+`tools/verify.sh` prints `VERIFY OK — …` or `VERIFY FAIL: <reason>`; it stops at the first failure. A tool error (a `grep` or `find` that exits with an error rather than "no match") also fails the gate, as `VERIFY FAIL: 内部エラー: …`, and is never read as "no violation".
 
 1. No JS/TS files, `node_modules/`, lockfiles, or root Node build configs; a root `package.json` must be passive.
 2. A temp build byte-matches the committed `dist/nativum.css` and `dist/SHA256SUMS`.
@@ -181,7 +181,7 @@ There are no unit tests, no test framework, no linter or formatter, and no cover
    - No `<script`, `<style`, or `javascript:` anywhere.
    - No `on*=` handler: quoted `on…="…"` anywhere for any name; unquoted `on…=` for any name in attribute position of an opening tag (`once=` in prose or inside a quoted value is not flagged).
    - No `http(s)://` or `//host` at the start of a resource attribute value on **any** element: `src`, `srcset`, `imagesrcset`, `data`, `poster`, `action`, `formaction`, `background`, `ping`, `href`, `xlink:href`. Quoted or unquoted; leading whitespace inside the quotes is ignored; for `srcset` / `imagesrcset` the start of every candidate, for `ping` the start of every token. A URL later inside one value (query string, `data:` URI) is not flagged. Only `href` / `xlink:href` on `<a>` and `<area>` are exempt.
-   - No `http(s)://` anywhere in `<meta content>`, and no `//host` refresh target there (`content="0;url=//host/"`).
+   - No `http(s)://` anywhere in `<meta content>` of any `<meta>`, and no `//host` refresh target (`content="0;url=//host/"`) in a `<meta http-equiv="refresh">` (value exactly `refresh`, quoted or not, either attribute order); `content="2024 // roadmap"` on any other `<meta>` passes.
    - No remote or `//` `url()` in an inline `style`.
    - No `<div>` / `<span>` whose `role` has `button` as any whitespace-separated token (`role="button link"`, unquoted `role=button`).
 5. The multi-line `:where()` lists in `src/50-forms.css` are identical.
@@ -190,7 +190,7 @@ There are no unit tests, no test framework, no linter or formatter, and no cover
 
 Gotchas:
 
-- The checks are plain `grep` (the HTML ones run on a one-line-per-file copy and ignore case, so `<SCRIPT` and a tag split over several lines count): the literal text `<script` or `<style` in an example page (even inside a comment) or `url(https://` in a CSS comment fails the gate. An `https://` in a `<meta content>` fails too, and so does a remote or `//` URL in a resource attribute of any element (`<track src>`, `<a ping>`, `<body background>`, SVG `<image href>`); only `href` on `<a>` / `<area>` is exempt.
+- The checks are plain `grep` (the HTML ones run on a one-line-per-file copy and ignore case, so `<SCRIPT` and a tag split over several lines count): the literal text `<script` or `<style` in an example page (even inside a comment) or `url(https://` in a CSS comment fails the gate. An `https://` in a `<meta content>` fails too, and so does a remote or `//` URL in a resource attribute of any element (`<track src>`, `<a ping>`, `<body background>`, SVG `<image href>`); only `href` on `<a>` / `<area>` is exempt. A `find` or `grep` call in the script must go through the `gr` / `find_run` / `find_any` helpers, so a tool error fails closed instead of reading as "no match".
 - In skill references, name nonexistent classes (`nv-text-center`, `nv-sr-only`, …) in prose only; `class="nv-made-up"` in an anti-pattern snippet fails the sync check.
 - Editing `src/` without rebuilding `dist/` fails `verify.sh`, and the CI diff step.
 - The scripts iterate unquoted file lists: no spaces in file names.

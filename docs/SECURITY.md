@@ -90,8 +90,9 @@ remote resource attributes (任意の開始タグの src/srcset/imagesrcset/data
   1 つずつ辿って判定するため、引用符あり値の中の >、/ による属性区切り、
   区切りなしで続く属性 (alt="x"src=...) も見逃さない)。
   <a> / <area> の href / xlink:href (遷移リンク) はランタイム資源とみなさない
-meta の content の remote URL (http(s)://。引用符あり・なし) と、
-  meta refresh 形式 (0;url=//host/ や 0;//host/) の protocol-relative な遷移先
+meta の content の remote URL (http(s)://。引用符あり・なし。どの meta でも対象) と、
+  http-equiv="refresh" を持つ meta (http-equiv と content の順序は問わない。引用符あり・なし) の
+  refresh 形式 (0;url=//host/ や 0;//host/) の protocol-relative な遷移先
 inline style の url() による http(s):// および // 参照 (引用符あり・なし)
 remote CSS @import / url() (http(s):// および //。大小文字無視。data: URI は対象外)
 node_modules / package manager lock files
@@ -104,6 +105,8 @@ dist/SHA256SUMS の整合性
 ```
 
 相対パスおよび同一文書の form action (`action="#"` / `action="/login"`) は許可する。
+
+検査に使う `grep` / `find` 自体がエラーで終了した場合は、「違反なし」とはみなさず、違反とは別の内部エラー (`VERIFY FAIL: 内部エラー: ...`) として失敗する。
 
 **制約の正直な範囲**: このスクリプトはNativum Coreと公式exampleの静的解析であり、「実行時に全く通信しない」ことの証明ではない。検査は `src/` の CSS と `examples/` / `skills/` の HTML に対するもので、`docs/` の markdown や `tools/verify.sh` 自体の実行環境（POSIX shell等）の健全性は対象外である。`VERIFY OK` は上記の静的検査を通過したことであり、Security Contract 全体の実行時証明ではない。
 
