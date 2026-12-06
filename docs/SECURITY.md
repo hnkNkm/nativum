@@ -76,7 +76,7 @@ package managerは配送手段であり、実行時アーキテクチャでは�
 ```text
 JS/TS runtime files (*.js *.jsx *.ts *.tsx *.mjs *.cjs *.mts *.cts, -iname, -type f と、この名前の
   シンボリックリンク (辿らない);  .git / .direnv / .opencode を prune)
-<script> / <style> in official HTML (examples/ と skills/ の全 *.html / *.htm。docs/ は対象外。
+<script> / <style> in official HTML (examples/ と skills/ に加え、リポジトリ全体の全 *.html / *.htm / *.shtml。
   タグ・属性名の大小文字は無視し、複数行に分けたタグも検査する。ファイル全体 (本文も属性値も) の
   文字参照 (&#104; / &colon; 等。URL になるのは属性値) は検査前にデコードする)
 onclick / onload / onerror 等のインラインイベントハンドラ (任意の on[a-z]+ 名。
@@ -98,21 +98,23 @@ remote resource attributes (任意の開始タグの src/srcset/imagesrcset/data
 meta の content の remote URL (http(s)://。引用符あり・なし。どの meta でも対象) と、
   http-equiv="refresh" を持つ meta (http-equiv と content の順序は問わない。引用符あり・なし) の
   refresh 形式 (0;url=//host/ や 0;url=https:host、0;//host/) の remote / protocol-relative な遷移先
-url() / image-set() による http: / https: / // / \\ 参照 (inline style は引用符あり・なし。style 以外の任意の属性
-  (SVG の fill / filter / mask / clip-path / cursor、SMIL の to 等) も対象。title="url(https://…)" のような
-  属性も検出する。url(#id) や相対パスは対象外。url() なしで文字列を URL として読む
-  image-set("https://…" 1x) も、属性自身とは別の種類の引用符で始まる文字列を検査する。
+url() / src() / image-set() / image() / cross-fade() による http: / https: / // / \\ 参照 (inline style は引用符あり・なし。
+  style 以外の任意の属性 (SVG の fill / filter / mask / clip-path / cursor、SMIL の to 等) も対象。
+  title="url(https://…)" のような属性も検出する。url(#id) や相対パスは対象外。src() は url() の文字列形。
+  url() なしで文字列を URL として読む image-set("https://…" 1x) / image("https://…") /
+  cross-fade("https://…", …) も、属性自身とは別の種類の引用符で始まる文字列を検査する。
+  関数名を列挙して検査するため、本文中の文字列や a:not([href^="https://…"]) のような属性セレクタは対象外。
   CSS として解釈される文脈なので、CSS エスケープ (url(\68ttps://…) 等) を解釈した状態でも検査する)
 srcdoc 属性 (任意の要素) と、iframe / frame / object / embed の src / data が data: で始まる文書
   (ネストした文書は中身を確実に検査できないため official example では許可しない。
   img や link の data: URI は許可する)
 <link> の data: stylesheet (rel が stylesheet を空白区切りの token として含み、href が data: で始まる。
   属性の順序は問わない。<link rel=icon href="data:,"> 等は許可)
-XML として解釈される文書型 (examples/ と skills/ 配下の *.svg *.svgz *.xhtml *.xht *.xml *.xsl *.xslt。
+XML として解釈される文書型 (examples/ と skills/ に加え、リポジトリ全体の *.svg *.svgz *.xhtml *.xht *.xml *.xsl *.xslt。
   名前空間の接頭辞・実体・処理命令を grep では確実に検査できないため置けない。
   .html に埋め込んだ inline <svg> は許可し、通常どおり検査する)
-remote CSS @import / url() / image-set() (http(s): および //。大小文字無視。data: URI は対象外。
-  src/ は行単位でも検査し、さらに src/ examples/ skills/ 配下の全 *.css (拡張子の大小文字は無視) を
+remote CSS @import / url() / src() / image-set() / image() / cross-fade() (http(s): および //。大小文字無視。
+  data: URI は対象外。src/ は url( と @import だけ行単位でも検査し、さらに src/ examples/ skills/ とリポジトリ全体の全 *.css (拡張子の大小文字は無視) を
   CSS エスケープの解釈・複数行の 1 行化・コメント許容のうえで検査する。url(改行"https://…")、
   @import/**/"https://…"、url(\68ttps://…)、@\69mport も検出する)
 @import 直後の data: URL stylesheet、font-family に url( を含む宣言、url( を含む @font-face
@@ -127,13 +129,15 @@ dist/SHA256SUMS の整合性
 
 相対パスおよび同一文書の form action (`action="#"` / `action="/login"`) は許可する。
 
+検査対象の HTML (`*.html` / `*.htm` / `*.shtml`)・CSS (`*.css`)・XML として解釈される文書型のファイルは、公式ディレクトリ（HTML と文書型は `examples/` / `skills/`、CSS は `src/` / `examples/` / `skills/`。配下のシンボリックリンクは辿る）と、リポジトリ全体（`.git` / `.direnv` / `.opencode` を除く。リンクは辿らず、名前が一致するリンクはリンク先を読む。リンク切れとディレクトリへのリンクは対象外）の和集合である。`docs/` や、`examples/` のページが参照する別ディレクトリの HTML / CSS / SVG も含む。公式ディレクトリに HTML が 1 件も無ければ失敗する。
+
 HTML の URL 検査は、ブラウザが URL を解釈するときの正規化に合わせる。ファイル全体 (本文も属性値も。ブラウザが URL にするのは属性値) の文字参照 (`href="&#104;ttps://..."` 等) は検査前にデコードし (ASCII の範囲のみ。`&amp;` `&lt;` `&gt;` `&quot;` `&apos;` と、数値でのそれらはデコードしないので、コード例の `&lt;script src="https://..."&gt;` は文字列のまま無害)、URL の先頭形・scheme では URL 中の改行・タブ (ブラウザが削除する) を無視する。生の空白 (`href="h ttps://..."`) は無視しない。引用符なし値は生の改行・タブで終わるが検査は許容するため、`<img src=ht<改行>tps://x>` のような書き方は過検出になりうる。
 
-CSS のエスケープ (`url(\68ttps://...)`、`@\69mport`、`\75rl(`) は、CSS ファイルと、HTML のうち CSS として解釈される文脈 (inline `style` と属性の `url()` / `image-set()`) の検査で、文字参照のあとに解釈する。HTML のそれ以外の検査では解釈しない (`src="\\host\x"` は元のまま)。`" ' < > &` を表すエスケープは展開しない。過検出になりうるもの: `title="C:\75rl(https://x)"` のような文字列、CSS のコメントや文字列の中の `url(https://...)` / `image-set("https://...")`、`data:` の font を持つ `@font-face`。
+CSS のエスケープ (`url(\68ttps://...)`、`@\69mport`、`\75rl(`) は、CSS ファイルと、HTML のうち CSS として解釈される文脈 (inline `style` と属性の `url()` / `src()` / `image-set()` / `image()` / `cross-fade()`) の検査で、文字参照のあとに解釈する。HTML のそれ以外の検査では解釈しない (`src="\\host\x"` は元のまま)。`" ' < > &` を表すエスケープは展開しない。過検出になりうるもの: `title="C:\75rl(https://x)"` のような文字列、CSS のコメントや文字列の中の `url(https://...)` / `src("https://...")` / `image-set("https://...")` / `image("https://...")`、`data:` の font を持つ `@font-face`。
 
-検査に使う `grep` / `find` / `awk` / `tr` 自体がエラーで終了した場合は、「違反なし」とはみなさず、違反とは別の内部エラー (`VERIFY FAIL: 内部エラー: ...`) として失敗する。文字参照と CSS エスケープのデコードは実行時に固定の入力で自己テストし、使用中の `awk` で期待どおりに動かなければ同様に失敗する。
+検査に使う `grep` / `find` / `sort` / `awk` / `tr` 自体がエラーで終了した場合は、「違反なし」とはみなさず、違反とは別の内部エラー (`VERIFY FAIL: 内部エラー: ...`) として失敗する。文字参照と CSS エスケープのデコードは実行時に固定の入力で自己テストし、使用中の `awk` で期待どおりに動かなければ同様に失敗する。
 
-**制約の正直な範囲**: このスクリプトはNativum Coreと公式exampleの静的解析であり、「実行時に全く通信しない」ことの証明ではない。検査は `src/` / `examples/` / `skills/` の CSS (`*.css`) と、`examples/` / `skills/` の HTML (`*.html` / `*.htm`) に対するもので (これらの配下のシンボリックリンクは辿る)、これらの外 (`docs/` 等) に置いた HTML / CSS / SVG、`docs/` の markdown、`url()` / `image-set()` / `@import` 以外で文字列の URL を取る CSS 関数 (`image()` / `cross-fade()`)、`tools/verify.sh` 自体の実行環境（POSIX shell等）の健全性は対象外である。`VERIFY OK` は上記の静的検査を通過したことであり、Security Contract 全体の実行時証明ではない。
+**制約の正直な範囲**: このスクリプトはNativum Coreと公式exampleの静的解析であり、「実行時に全く通信しない」ことの証明ではない。検査は、公式ディレクトリとリポジトリ全体 (`.git` / `.direnv` / `.opencode` を除く) の CSS (`*.css`)・HTML (`*.html` / `*.htm` / `*.shtml`)・XML として解釈される文書型に対するもの (公式ディレクトリ配下のシンボリックリンクは辿る。リポジトリ全体の走査はリンクを辿らない) で、これら以外の拡張子のファイルに置いた HTML / CSS (`.txt` / `.php` 等)、`.git` / `.direnv` / `.opencode` 配下、markdown、`/vendor/x.css` のようなサーバ絶対パスで参照されるリポジトリ外のファイル、`url()` / `src()` / `image-set()` / `image()` / `cross-fade()` / `@import` 以外で文字列の URL を取る CSS 関数、`tools/verify.sh` 自体の実行環境（POSIX shell等）の健全性は対象外である。`VERIFY OK` は上記の静的検査を通過したことであり、Security Contract 全体の実行時証明ではない。
 
 CIでは以下を実行する:
 

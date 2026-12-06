@@ -9,8 +9,9 @@
 # (CI では ./tools/build.sh && git diff --exit-code -- dist/ && ./tools/verify.sh)。
 #
 # JS 探索は .git / .direnv / .opencode を prune する (.opencode は agent 実行環境)。
-# HTML 検査は examples/ と skills/ の *.html / *.htm、CSS 検査は src/ examples/ skills/ の *.css。
-# docs/ の markdown は対象外。examples/ と skills/ に XML として解釈される文書 (svg 等) は置けない。
+# HTML (*.html *.htm *.shtml)・CSS (*.css)・XML として解釈される文書型 (svg 等) の検査は、公式ルート
+# (HTML・XML は examples/ skills/、CSS は src/ examples/ skills/。リンクを辿る) と、リポジトリ全体
+# (JS 探索と同じ prune。リンクは辿らない) の和集合を対象にする (下記 scan_set)。markdown は対象外。
 #
 # POSIX shell + 標準Unix toolのみ。正規表現は POSIX ERE (\b や \s は使わない)。
 #
@@ -69,6 +70,38 @@ find_run() {
 find_any() {
   find_run "$@"
   [ -s "$FIND_OUT" ]
+}
+
+# scan_set <検査名> <公式ルート (空白区切り)> <find の名前条件...>: 検査対象ファイルの一覧を作る。
+#   (A) 公式ルート: find -L (ツリー内のシンボリックリンクのファイル・ディレクトリを辿る。git はリンクを保存し、
+#       ブラウザはリンク先がどこにあってもそのまま配信できるため)。結果は $SCAN_OFFICIAL。
+#   (B) リポジトリ全体: JS/TS 検査と同じ prune (.git / .direnv / .opencode) でリンクは辿らず、名前に合う
+#       ファイルとリンクのうち [ -f ] が真のものだけを ./ なしで $SCAN_REPO へ出す。-f はリンクを 1 回だけ辿るので、
+#       名前が .html のリンクはリンク先を読み、リンク切れ・ディレクトリへのリンクは落ちる。ルート直下に
+#       /nix/store 等へのリンクがあっても、その先は走査しない。
+#   和集合 (LC_ALL=C sort -u) は $SCAN_LIST。呼び出しごとに 3 つとも上書きされる。
+SCAN_OFFICIAL="$TMPDIR_CHECK/scan-official.txt"
+SCAN_REPO="$TMPDIR_CHECK/scan-repo.txt"
+SCAN_LIST="$TMPDIR_CHECK/scan-list.txt"
+scan_set() {
+  _ss_name="$1"
+  _ss_roots="$2"
+  shift 2
+  find_run "$_ss_name (公式ルート)" -L $_ss_roots -type f \( "$@" \)
+  cp "$FIND_OUT" "$SCAN_OFFICIAL"
+  find_run "$_ss_name (リポジトリ全体)" . \( -path ./.git -o -path ./.direnv -o -path ./.opencode \) -prune -o \
+    \( -type f -o -type l \) \( "$@" \) -print
+  : > "$SCAN_REPO"
+  while IFS= read -r _ss_p; do
+    if [ -f "$_ss_p" ]; then
+      printf '%s\n' "${_ss_p#./}" >> "$SCAN_REPO"
+    fi
+  done < "$FIND_OUT"
+  _ss_st=0
+  LC_ALL=C sort -u "$SCAN_OFFICIAL" "$SCAN_REPO" > "$SCAN_LIST" 2> "$TMPDIR_CHECK/tool.err" || _ss_st=$?
+  if [ "$_ss_st" -ne 0 ]; then
+    tool_error "$_ss_name" sort "$_ss_st" "$TMPDIR_CHECK/tool.err"
+  fi
 }
 
 # 1. Nativum Core は HTML+CSS only — JS/TS runtime file が存在しない
@@ -331,34 +364,33 @@ if gr "CSS の remote font" -rnE 'font-family:[^;]*(url\()|@font-face[^{]*\{[^}]
   fail "remote font found"
 fi
 
-# 6b. CSS を正規化してから再検査する (src/ examples/ skills/ の全 *.css、拡張子の大小文字は無視)。
+# 6b. CSS を正規化してから再検査する (src/ examples/ skills/ とリポジトリ全体の全 *.css、拡張子の大小文字は無視)。
 #   上の 3 つの grep は行単位なので、url(⏎"https://…") や @import⏎"https://…"、複数行の
 #   @font-face { … src: url(…) } は見えず、CSS のエスケープ (url(\68ttps://…)) やコメント
 #   (@import/**/"https://…") も解釈しない。そこで各ファイルを css=1 でデコードし (CSS に文字参照は無いので
 #   ent=0)、HTML と同じ 1 行へ正規化したコピーを検査する。上の 3 つの grep はそのまま残す。
 #   URL を読み込む文脈は次の 3 つ。URL の先頭形は HTML と共通 (H_URL_R / H_URL_P、マーカー許容)。
-#   - url( + 任意の空白 + 任意の引用符 + 任意の空白
-#   - @import + GAP (空白と CSS コメントの繰り返し) + (引用符 + 任意の空白、または上の url( 形)
-#   - image-set( (-webkit-image-set( も) + ; { } 以外の任意の文字 + 引用符 + 任意の空白
-#     (image-set は url() なしで文字列を URL として読み込む)
+#   - (url|src)( + 任意の空白 + 任意の引用符 + 任意の空白 (src( は url( の文字列形)
+#   - @import + GAP (空白と CSS コメントの繰り返し) + (引用符 + 任意の空白、または上の url( / src( 形)
+#   - image-set( / image( / cross-fade( (-webkit- 付きも) + ; { } 以外の任意の文字 + 引用符 + 任意の空白
+#     (これらは url() なしで文字列を URL として読み込む。関数名を列挙するのは、a:not([href^="https://…"]) のように
+#     属性セレクタの文字列を持つ関数型擬似クラスを誤検出しないため)
 #   data: URI は url( の直後でも通る。@import の直後に data: が来る場合だけ違反にする
 #   (data: の stylesheet は内容を検査できない)。
 #   font は @font-face ブロック内の url( と、font-family 宣言 (; { } を越えない) 内の url(。
-#   既知の過検出: コメントや文字列の中の url(https://…) / image-set("https://…") も違反になる
+#   既知の過検出: コメントや文字列の中の url(https://…) / src("https://…") / image-set("https://…") 等も違反になる
 #   (行単位の検査と同じ)。data: の font を持つ @font-face も違反になる。
 #   違反が見つかったらそのファイルのパスを標準出力へ出す。
-#   探索は find -L: examples/ skills/ 配下のシンボリックリンク (ファイルもディレクトリも) は辿る
-#   (git はリンクを保存し、リンク先がどこにあってもブラウザはそのまま配信できるため)。
-#   リンク切れは何も配信しないので対象にならない。リンクの循環で find が失敗したら内部エラー。
+#   探索は scan_set (上記)。リンクの循環で find が失敗したら内部エラー。
 CSS_GAP='([[:space:]]|/\*[^*]*\*+([^/*][^*]*\*+)*/)*'
-CSS_URLFN="url\([[:space:]]*[\"']?[[:space:]]*"
+CSS_URLFN="(url|src)\([[:space:]]*[\"']?[[:space:]]*"
 CSS_IMPORT="@import$CSS_GAP([\"'][[:space:]]*|$CSS_URLFN)"
-CSS_IMGSET="image-set\([^;{}]*[\"'][[:space:]]*"
+CSS_IMGSET="(image-set|image|cross-fade)\([^;{}]*[\"'][[:space:]]*"
 CSS_CTX="($CSS_URLFN|$CSS_IMPORT|$CSS_IMGSET)"
 CSS_DEC="$TMPDIR_CHECK/css-decoded.txt"
 CSS_FLAT="$TMPDIR_CHECK/css-flat.txt"
-find_run "CSS 検査対象の探索" -L src examples skills -type f -iname '*.css'
-CSS_FILES="$(cat "$FIND_OUT")"
+scan_set "CSS 検査対象の探索" "src examples skills" -iname '*.css'
+CSS_FILES="$(cat "$SCAN_LIST")"
 for f in $CSS_FILES; do
   decode_run "CSS のエスケープデコード" 0 1 "$f" "$CSS_DEC"
   : > "$CSS_FLAT"
@@ -386,8 +418,8 @@ for f in $CSS_FILES; do
   fi
 done
 
-# 7. remote / 実行可能 markup が存在しない (HTML — examples/ と skills/ の全 *.html / *.htm)
-#    docs/ は走査しない。相対・同一文書の form action ("#", "/login") は許可。
+# 7. remote / 実行可能 markup が存在しない (HTML — examples/ skills/ とリポジトリ全体の全 *.html / *.htm / *.shtml)
+#    相対・同一文書の form action ("#", "/login") は許可。
 #    通常の <a href="https://..."> はランタイム資源とはみなさない。
 #    正規表現は POSIX ERE のみを使用する (\b や \s は使わない)
 #    属性値は引用符あり ("..." / '...') でも引用符なし (href=https://... のような
@@ -399,14 +431,14 @@ done
 #    値の直後に区切りなしで続く属性 (alt="x"src=...) があっても取りこぼさない。
 #    属性値の文字参照 (href="&#104;ttps://…") は検査前にデコードする。URL パーサが削除するタブ・改行
 #    (href="ht<改行>tps://…") は、正規化コピー上のマーカーとして URL の形の検査が許容する (下記)。
-# find_run が $FIND_OUT に出力した一覧を使う ($( ) の中では fail が効かないため helper は外で呼ぶ)。
+# 探索は scan_set (CSS と同じ)。一覧は $SCAN_LIST を使う ($( ) の中では fail が効かないため helper は外で呼ぶ)。
 # 一覧は引き続き未クォートで反復する (ファイル名に空白を含めない前提)。
-# find -L で examples/ skills/ 配下のシンボリックリンク (ファイル・ディレクトリ) を辿る (CSS と同じ)。
-find_run "HTML 検査対象の探索" -L examples skills -type f \( -iname '*.html' -o -iname '*.htm' \)
-if [ ! -s "$FIND_OUT" ]; then
+# official example HTML の有無は公式ルート側 ($SCAN_OFFICIAL) だけで判定する (リポジトリ全体の分は数えない)。
+scan_set "HTML 検査対象の探索" "examples skills" -iname '*.html' -o -iname '*.htm' -o -iname '*.shtml'
+if [ ! -s "$SCAN_OFFICIAL" ]; then
   fail "official example HTML が見つかりません"
 fi
-HTML_FILES="$(cat "$FIND_OUT")"
+HTML_FILES="$(cat "$SCAN_LIST")"
 
 # 検査用の正規化コピーを 2 つ作る (デコードと 1 行化は上の共有定義)。
 #   $HTML_FLAT: 文字参照だけをデコードしたコピー。大半の HTML 検査はこれだけを読む
@@ -493,19 +525,20 @@ nav_remote() {
   gr "$1 (a / area の除外)" -vEi "$H_NAV_OK" "$TMPDIR_CHECK/nav-href.txt" > /dev/null
 }
 
-# url() と image-set() は style 以外の属性でも資源を読み込む (SVG の fill / filter / mask / clip-path / cursor、
-# SMIL の to / from 等)。開始タグの任意の属性 (名前は問わない) の値 (引用符あり・なし) の中に
-#   url( + 任意の空白 + 任意の引用符 + 任意の空白 + URL の先頭形
-#   image-set( + ; { } 以外の任意の文字 + 引用符 + 任意の空白 + URL の先頭形
+# url() / src() / image-set() / image() / cross-fade() は style 以外の属性でも資源を読み込む (SVG の fill / filter / mask /
+# clip-path / cursor、SMIL の to / from 等)。開始タグの任意の属性 (名前は問わない) の値 (引用符あり・なし) の中に
+#   (url|src)( + 任意の空白 + 任意の引用符 + 任意の空白 + URL の先頭形
+#   (image-set|image|cross-fade)( + ; { } 以外の任意の文字 + 引用符 + 任意の空白 + URL の先頭形
 # があれば違反。url(#id) や url(../x.svg#f) は URL の先頭形ではないので通る。
-# image-set の引用符は属性自身の区切りとは別の種類 (style="…image-set('https://…' 1x)")。引用符なし値では
+# 文字列の引用符は属性自身の区切りとは別の種類 (style="…image-set('https://…' 1x)")。引用符なし値では
 # どちらでもよい。属性 walker を通るため、本文中の image-set("https://…") は対象外。
 # title="url(https://…)" や data-bg="url(//…)" のような属性も違反になる (意図した過検出)。
+# 関数名を列挙するのは CSS 側と同じ理由 (属性セレクタの文字列を持つ関数型擬似クラスを誤検出しない)。
 res_url_re() {
-  _uf="url\([[:space:]]*[\"']?$HW$1"
-  _isd="image-set\([^;{}\"]*'$HW$1"
-  _iss="image-set\([^;{}']*\"$HW$1"
-  _isu="image-set\([^;{}[:space:]>]*[\"']$HW$1"
+  _uf="(url|src)\([[:space:]]*[\"']?$HW$1"
+  _isd="(image-set|image|cross-fade)\([^;{}\"]*'$HW$1"
+  _iss="(image-set|image|cross-fade)\([^;{}']*\"$HW$1"
+  _isu="(image-set|image|cross-fade)\([^;{}[:space:]>]*[\"']$HW$1"
   printf '%s' "<[a-z][^[:space:]/>]*$HS+($H_ATTR)*$H_ANAME$HW=$HW(\"[^\"]*($_uf|$_isd)|'[^']*($_uf|$_iss)|([^[:space:]>\"'][^[:space:]>]*)?($_uf|$_isu))"
 }
 
@@ -629,12 +662,13 @@ fi
 # 8c. XML として解釈される文書型は official examples に置かない。名前空間の接頭辞・実体・処理命令が
 #    あり、ここの grep では確実に検査できない (<svg:script> や外部実体など)。.html に埋め込んだ
 #    インライン <svg> は許可し、通常どおり検査する。他の拡張子 (.md .txt .png .json 等) は対象外。
-# 探索は find -L (CSS・HTML と同じ): 名前が .svg 等のリンクも、リンク先を読むため対象にする。
-if find_any "検査できない文書型の探索" -L examples skills -type f \( \
-    -iname '*.svg' -o -iname '*.svgz' -o -iname '*.xhtml' -o -iname '*.xht' \
-    -o -iname '*.xml' -o -iname '*.xsl' -o -iname '*.xslt' \
-  \) -print; then
-  IFS= read -r UNVERIFIABLE_PATH < "$FIND_OUT"
+#    examples/ skills/ だけでなくリポジトリ全体が対象 (例: examples の <iframe src="../docs/x.svg"> が読む docs/ の svg)。
+# 探索は scan_set (CSS・HTML と同じ): 名前が .svg 等のリンクも、リンク先を読むため対象にする。
+scan_set "検査できない文書型の探索" "examples skills" \
+  -iname '*.svg' -o -iname '*.svgz' -o -iname '*.xhtml' -o -iname '*.xht' \
+  -o -iname '*.xml' -o -iname '*.xsl' -o -iname '*.xslt'
+if [ -s "$SCAN_LIST" ]; then
+  IFS= read -r UNVERIFIABLE_PATH < "$SCAN_LIST"
   fail "unverifiable document type found in official examples: $UNVERIFIABLE_PATH"
 fi
 
