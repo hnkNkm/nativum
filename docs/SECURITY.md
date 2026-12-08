@@ -80,7 +80,7 @@ package managerは配送手段であり、実行時アーキテクチャでは�
 シンボリックリンク (公式ディレクトリ src/ examples/ skills/ の下。ルート自身も。リンクは辿らずに列挙する。名前の検査の直後、何かを読む前):
   通常ファイルに解決できないもの (ディレクトリへのリンク・リンク切れ・解決できないリンク・特殊ファイルへのリンク) は
   unverifiable symlink found: <path> で失敗する (理由は「シンボリックリンク」の段落)
-JS/TS runtime files (*.js *.jsx *.ts *.tsx *.mjs *.cjs *.mts *.cts, -iname, -type f と、この名前の
+JS/TS runtime files (*.js *.jsx *.ts *.tsx *.mjs *.cjs *.mts *.cts と、JavaScript / TypeScript を埋め込む component 形式 *.mdx *.vue *.svelte *.astro。-iname, -type f と、この名前の
   シンボリックリンク (辿らない);  .git を prune。.direnv / .opencode はローカルでは prune し、GitHub Actions の厳格モードでは検査する)
 <script> / <style> in official HTML (examples/ と skills/ に加え、リポジトリ全体の全 *.html / *.htm / *.shtml。
   タグ・属性名の大小文字は無視し、複数行に分けたタグも検査する。ファイル全体 (本文も属性値も) の
@@ -121,11 +121,17 @@ srcdoc 属性 (任意の要素) と、iframe / frame / object / embed の src / 
   HTML は最初の href だけを使うため、href が 2 つ以上ある stylesheet の <link> も失敗)
 server-side include (<!--# の直後が英字: <!--#include / <!--#exec 等。<!-- #region --> や <!--[if IE]> は許可)
 server-side template tag (HTML の正規化コピー上のリテラルの <? と <%: <?php … ?> / <?= … ?> / <% … %>。コード例の &lt;?php は
-  < がデコードされないので許可。.html が <?xml 宣言で始まる場合も失敗する) と、HTML の検査対象の生のテキストで { の直後が { または % のもの
-  (Liquid / Jinja / Twig / Go 等のテンプレート。&#123;&#123; は許可)
-markdown の生のテキスト (コードの中も含む) で { の直後が { または % のもの (server-side template tag found in markdown。
+  < がデコードされないので許可。.html が <?xml 宣言で始まる場合も失敗する) と、HTML の検査対象の生のテキストで左波括弧の直後が左波括弧・%・# のいずれかのもの
+  (Liquid / Jinja / Twig / Nunjucks / Go 等のテンプレート。# はコメント構文で、出力から消えるのでタグ名や属性名を途中で分けられる。&#123;&#123; は許可)
+markdown の生のテキスト (コードの中も含む) で左波括弧の直後が左波括弧・%・# のいずれかのもの (server-side template tag found in markdown。
   Jekyll / Eleventy / Hugo / Zola / MkDocs 等は markdown の変換前にソースをテンプレートとして展開するため、コードブロックの
-  中も対象。コードの外で &#123;&#123; と書けば許可)
+  中も対象。コードの外で &#123;&#123; と書けば許可。見出しに波括弧付きの id を付ける書き方も失敗する)
+markdown の生のテキスト (コードの中も含む) の 1 行が次のどれかに当たるもの (attribute list syntax found in markdown。最初のファイルの最小の行番号を示す)。
+  (i) 左波括弧の直後のコロン (kramdown の IAL・ALD・拡張)。(iii) 1 行の中で、左波括弧の後ろに右波括弧以外のバイト・等号・右波括弧以外のバイト・右波括弧の順に並ぶ (値の中の左波括弧では止まらない)。
+  (M) 左波括弧の後ろに、波括弧・引用符・バッククォート・丸括弧・角括弧・セミコロン・小なり以外のバイトだけが続いて等号が来る (改行はまたぐが空行はまたがない。閉じの右波括弧は要らず、
+  左波括弧の直後の等号 (Pandoc の raw 属性) も含む。Pandoc の属性が複数行にわたる形を拾う)。kramdown / Python-Markdown (attr_list) / markdown-it-attrs / Pandoc は波括弧の中の key=value を
+  要素の属性にし、Pandoc はコードの直後の raw 属性で内容を HTML として出力する。cmark-gfm は本文のままだが、renderer は文書ごとに違う。コードの外で &#123; と書けば許可。
+  波括弧の行の次の行に等号を持つ CSS / JSON / シェルのコードも、コードの中でも失敗する
 拡張子が HTML / CSS / XML 文書型 / markdown 以外のファイル (.txt .php 拡張子なし等) の先頭が markup のとき
   (先頭の BOM・空白を除き、<! または < + 英字なら HTML として上の検査を受け、<? なら検査できない文書型として失敗)
 NUL バイトを含む HTML / CSS / markdown (UTF-16 等で保存されたファイルは grep では検査できない)
@@ -145,6 +151,8 @@ remote CSS @import / url() / src() / image-set() / image() / cross-fade() (http(
   @import/**/"https://…"、url(\68ttps://…)、@\69mport も検出する)
 @import 直後の data: URL stylesheet、font-family に url( を含む宣言、url( を含む @font-face
 CSS @import の対象が .css で終わること (文字列、url( / src( の中身。? / # 以降は許容)
+CSS ファイルの生のテキストで左波括弧の直後が左波括弧・%・# のいずれかのもの (server-side template tag found in CSS。Jekyll は front matter で始まる任意のファイルに Liquid を走らせ、
+  url( の中身や url( 自体をテンプレートで組み立てられる。空白なしで書いたネストした id セレクタの圧縮済み CSS も失敗する)
 node_modules / package manager lock files
 install hooks / third-party dependencies (package.json がある場合)
 div/span + role=button (role="button link" のような空白区切りの token のいずれか。
@@ -163,7 +171,8 @@ dist/SHA256SUMS の整合性
 **markdown**: CommonMark の renderer は生の HTML をそのまま通し、link が出力する `<a href="...">` の `"` は、生の HTML が開いたまま残した属性値を閉じうる。そこで markdown には **raw HTML (コメントを含む) をコードの外に置かせない**。対象は公式ディレクトリ (`examples/` / `skills/`。ファイルへのリンクはリンク先を読む) とリポジトリ全体 (リンクは辿らない。除外は内容判定と同じで、ローカルでは先頭が `.` の最上位エントリ、厳格モードでは `.git` だけ。ただしローカルでも git の作業ツリーなら、先頭が `.` の最上位エントリにある追跡対象 (ステージ済みを含む) の markdown は `git ls-files` で探して加える。`.github/release-notes/` 等で、未追跡のファイルは対象外) の和集合である。モデルは CommonMark + GFM (表と bare autolink) で、kramdown や MDX 等の方言は扱わない。文書は禁止 markup をコードとして引用するので、**コードと認識できた部分を空白に置き換えたコピー**を検査する。認識は一方向で、生きた markup でありうるテキストは除去しない。コードと認識できない引用は失敗するので、文書の側を書き換える。
 
 - raw HTML の検査: 空白にした後の各行 (fence として空白にした行を除く) で、`<` の直後が ASCII 英字・`/`・`!`・`?` のものは、autolink (`<https://...>` や `<user@example.com>`) でなければ `raw HTML found in markdown` で失敗する。`x<y`、`Vec<T>`、`<path>` もコードの外にあれば失敗する (コードに入れる)
-- テンプレート構文: コードの除去とは別に、markdown の生のテキストで `{` の直後が `{` または `%` の箇所は、コードの中でも `server-side template tag found in markdown` で失敗する (最初の 1 件のパスと行番号を示す)。静的サイト生成ツール (Jekyll / Eleventy / Hugo / Zola / MkDocs 等) は markdown の変換前にソース全体をテンプレートとして展開するため。表示したいときは、コードの外で `&#123;&#123;` のように文字参照で書く
+- テンプレート構文: コードの除去とは別に、markdown の生のテキストで `{` の直後が `{` `%` `#` のいずれかの箇所は、コードの中でも `server-side template tag found in markdown` で失敗する (最初の 1 件のパスと行番号を示す)。静的サイト生成ツール (Jekyll / Eleventy / Hugo / Zola / MkDocs 等) は markdown の変換前にソース全体をテンプレートとして展開するため。`#` は Jinja / Twig / Nunjucks / Go 等のコメント構文で、出力から消えるので、タグ名や属性名を途中で分けられる。表示したいときは、コードの外で `&#123;&#123;` のように文字参照で書く
+- 属性リスト構文: 同じく、markdown の生のテキストの行が、(i) 左波括弧の直後のコロン (kramdown の IAL・ALD・拡張は全てこれで始まる)、(iii) 1 行の中の左波括弧と右波括弧の間 (間にある左波括弧は無視する) の等号 (Python-Markdown・markdown-it-attrs・Pandoc の属性)、(M) 左波括弧の後ろに波括弧・引用符・バッククォート・丸括弧・角括弧・セミコロン・小なり以外のバイトだけが続いて等号が来る形 (改行はまたぐが空行はまたがない。閉じの右波括弧は要らない。左波括弧の直後の等号である Pandoc の raw 属性と、Pandoc が複数行にわたって読む属性を含む) のどれかを含むとき、コードの中でも `attribute list syntax found in markdown` で失敗する (最初のファイルの最小の行番号を示す)。これらの renderer は波括弧の中の key=value を要素の属性にし (引用符なしの on 属性・remote の src・style も)、Pandoc の raw 属性はコードの内容をそのまま HTML にする。コードの扱いも renderer ごとに違うので、コードの除去はしない。波括弧の中に等号を含む CSS・JSON・シェルの 1 行や、波括弧の行の次の行に等号のあるコードも失敗する (書き換えるか、波括弧を文字参照 `&#123;` で書く)
 - コードとして認識する: fenced code block (行頭 0〜3 個の空白で、バッククォートまたは `~` を 3 個以上並べて開く。閉じは、同じ文字を開き以上並べた行で、字下げは 0〜3 個、開きの字下げが 2〜3 個ならそれ以上) と、同じ行で開いて閉じる inline code span (n 個の連続するバッククォートで開き、同じ行の次の、ちょうど n 個の連続で閉じる)
 - 段落の残りで認識をやめる: 同じ行に閉じのない、または直前にバックスラッシュのあるバッククォート、link の destination / label (`](` から `)`、`][` から `]`) の中のバッククォート、bare URL (`://` や `www.` を含む語) の直後のバッククォート、表 (`-` `:` `|` と空白だけの行がある段落) でエスケープされていない `|` を越える span
 - ファイルの残りで認識をやめる: block quote や list marker の後ろの fence、TAB や 4 個以上の空白で始まる fence、info string にバッククォートのある fence、front matter の中の fence、別の字下げにある閉じに見える行、字下げ 2〜3 個の fence の内側で字下げが浅い行、UTF-8 BOM、行の途中の CR (raw HTML の検査と画像は止まらない)
@@ -186,7 +195,7 @@ CSS のエスケープ (`url(\68ttps://...)`、`@\69mport`、`\75rl(`) は、CSS
 
 検査に使う `grep` / `find` / `sort` / `awk` / `tr` / `dd` / `cmp` / `git` と、一時ビルドの `tools/build.sh` 自体がエラーで終了した場合は、「違反なし」とはみなさず、違反とは別の内部エラー (`VERIFY FAIL: 内部エラー: ...`) として失敗する (`build.sh` の失敗は、どの段階が何の終了状態で失敗したかを示す)。それ以外のコマンド (`cp` / `cat` / `mktemp` / リダイレクト等) が `set -e` でスクリプトを止めた場合も、メッセージなしで終わらず、終了状態を示す同じ形の内部エラーで失敗する。`HUP` / `INT` / `TERM` を受けたときは以降の検査を続けず、中断されたことを示す内部エラーで直ちに失敗し (終了状態 129 / 130 / 143)、中断のあとに `VERIFY OK` が出ることはない。一時ディレクトリはどの終わり方でも消える。`verify.sh` と `check-skill-examples.sh` は、呼び出し元のロケールに依らないよう冒頭で `LC_ALL=C` に固定して、全ての検査をバイト単位で行う (macOS の BSD `grep` は UTF-8 ロケールで不正な UTF-8 のバイト列を含む行を黙って読み飛ばして違反を見逃し、`tr` は `Illegal byte sequence` で失敗するため)。文字参照と CSS エスケープのデコード、先頭の内容判定、markdown のコード除去は、実行時に固定の入力で自己テストし、使用中の `awk` で期待どおりに動かなければ同様に失敗する。
 
-**制約の正直な範囲**: このスクリプトはNativum Coreと公式exampleの静的解析であり、「実行時に全く通信しない」ことの証明ではない。検査は、公式ディレクトリとリポジトリ全体 (`.git` を除く。ローカルでは `.direnv` / `.opencode` も除く) の CSS (`*.css`)・HTML (`*.html` / `*.htm` / `*.shtml`)・XML として解釈される文書型・markdown (コードと認識できた部分を除く。テンプレート構文はコードも含めて検査する) と、先頭が markup のファイル (拡張子は問わない。ローカルでは先頭が `.` の最上位ディレクトリは対象外) に対するもの (公式ディレクトリ配下のシンボリックリンクは通常ファイルへのものだけで、リンク先を読む。リポジトリ全体の走査はリンクを辿らない) で、次は対象外である: `.git/` 配下、ローカルモードでの `.direnv` / `.opencode` と、先頭が `.` の最上位ディレクトリ (GitHub Actions の厳格モードは検査する。markdown だけは、ローカルでも git の作業ツリーなら追跡対象のファイルを検査し、未追跡のファイルは厳格モードだけが検査する。リポジトリの外、索引にこのツリーのファイルが無い場合は追跡対象の markdown も省かれ、その旨が 1 行表示される。ファイル名の検査も同じ範囲で、未追跡のエントリの名前は厳格モードだけが検査する)、CommonMark + GFM 以外の markdown の方言 (kramdown、MDX 等)、先頭が markup でない HTML / CSS を置いたファイル (散文のあとに `<script>` が続く `.txt`、`<` で始まらない UTF-16 の文書等。先頭だけで判定するため)、`/vendor/x.css` のようなサーバ絶対パスで参照されるリポジトリ外のファイル、`url()` / `src()` / `image-set()` / `image()` / `cross-fade()` / `@import` 以外で文字列の URL を取る CSS 関数、`tools/verify.sh` 自体の実行環境（POSIX shell等）の健全性。ファイル名の検査は、木全体のエントリ (リンク切れのリンク・ディレクトリへのリンク・ディレクトリを含む) と (ローカルの作業ツリーでは) 索引のパスが対象で、`tools/check-skill-examples.sh` の同じ検査は自分が読む 3 つのディレクトリ (`src/` と skill の `examples/` `references/`) の下だけが対象である。シンボリックリンクの検査も公式ディレクトリの下だけが対象で (単独実行の `tools/check-skill-examples.sh` は同じ 3 つのディレクトリ)、それが保証するのはリンクが通常ファイルに解決できることだけであり、リンク先の内容がリポジトリの内容と同じであること (リポジトリの外のファイルへのリンクは、リンク先が変われば結果も変わる) は保証しない。`VERIFY OK` は上記の静的検査を通過したことであり、Security Contract 全体の実行時証明ではない。
+**制約の正直な範囲**: このスクリプトはNativum Coreと公式exampleの静的解析であり、「実行時に全く通信しない」ことの証明ではない。検査は、公式ディレクトリとリポジトリ全体 (`.git` を除く。ローカルでは `.direnv` / `.opencode` も除く) の CSS (`*.css`)・HTML (`*.html` / `*.htm` / `*.shtml`)・XML として解釈される文書型・markdown (コードと認識できた部分を除く。テンプレート構文と属性リスト構文はコードも含めて検査する) と、先頭が markup のファイル (拡張子は問わない。ローカルでは先頭が `.` の最上位ディレクトリは対象外) に対するもの (公式ディレクトリ配下のシンボリックリンクは通常ファイルへのものだけで、リンク先を読む。リポジトリ全体の走査はリンクを辿らない) で、次は対象外である: `.git/` 配下、ローカルモードでの `.direnv` / `.opencode` と、先頭が `.` の最上位ディレクトリ (GitHub Actions の厳格モードは検査する。markdown だけは、ローカルでも git の作業ツリーなら追跡対象のファイルを検査し、未追跡のファイルは厳格モードだけが検査する。リポジトリの外、索引にこのツリーのファイルが無い場合は追跡対象の markdown も省かれ、その旨が 1 行表示される。ファイル名の検査も同じ範囲で、未追跡のエントリの名前は厳格モードだけが検査する)、CommonMark + GFM 以外の markdown の方言のうち、次に挙げたもの以外 (検査するのは、テンプレートエンジンのコメント構文 (CSS ファイルも含む)、kramdown・Python-Markdown・markdown-it-attrs・Pandoc の属性リストと Pandoc の raw 属性として読まれうる書き方、拡張子が `.mdx` `.vue` `.svelte` `.astro` の component 形式 (名前だけで失敗する) まで。波括弧を使わない属性 (MultiMarkdown 風の key=value だけの行)、上に挙げた renderer 以外の拡張の独自記法、MDX の中身は検査しない)、先頭が markup でない HTML / CSS を置いたファイル (散文のあとに `<script>` が続く `.txt`、`<` で始まらない UTF-16 の文書等。先頭だけで判定するため)、`/vendor/x.css` のようなサーバ絶対パスで参照されるリポジトリ外のファイル、`url()` / `src()` / `image-set()` / `image()` / `cross-fade()` / `@import` 以外で文字列の URL を取る CSS 関数、`tools/verify.sh` 自体の実行環境（POSIX shell等）の健全性。ファイル名の検査は、木全体のエントリ (リンク切れのリンク・ディレクトリへのリンク・ディレクトリを含む) と (ローカルの作業ツリーでは) 索引のパスが対象で、`tools/check-skill-examples.sh` の同じ検査は自分が読む 3 つのディレクトリ (`src/` と skill の `examples/` `references/`) の下だけが対象である。シンボリックリンクの検査も公式ディレクトリの下だけが対象で (単独実行の `tools/check-skill-examples.sh` は同じ 3 つのディレクトリ)、それが保証するのはリンクが通常ファイルに解決できることだけであり、リンク先の内容がリポジトリの内容と同じであること (リポジトリの外のファイルへのリンクは、リンク先が変われば結果も変わる) は保証しない。`VERIFY OK` は上記の静的検査を通過したことであり、Security Contract 全体の実行時証明ではない。
 
 CIでは以下を実行する:
 
