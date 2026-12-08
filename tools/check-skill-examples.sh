@@ -17,12 +17,17 @@
 #
 # 検査に使う grep / find 自体のエラー (読めないファイル・ディレクトリ等) は
 # 「違反なし」「対象なし」とみなさず、違反とは別の内部エラーメッセージで fail にする (fail closed)。
+#
+# ファイル名: 上の 2 つのディレクトリ (examples/ と references/) の下の全てのエントリ (ファイル・ディレクトリ・リンク。find と同じくリンクは辿らない) の
+# 名前は、一覧を読む前に検査する。検査できない名前は fail にする (下記。tools/verify.sh と同じ定義)。
 set -eu
 
 cd "$(dirname "$0")/.."
 
+# メッセージは printf で出す。echo はシェルによって (dash・macOS の /bin/sh) バックスラッシュのエスケープを解釈し、
+# ファイル名に含まれる \t や \\ が別の文字に変わって、報告するパスが実際の名前と違ってしまう。
 fail() {
-  echo "EXAMPLES FAIL: $1" >&2
+  printf '%s\n' "EXAMPLES FAIL: $1" >&2
   exit 1
 }
 
@@ -30,7 +35,8 @@ fail() {
 TMPDIR_CHECK="$(mktemp -d)"
 trap 'rm -r "$TMPDIR_CHECK"' EXIT HUP INT TERM
 
-# 以下の tool_error / gr / find_run は tools/verify.sh の同名ヘルパーと同じ内容 (同期して保つこと)。
+# 以下の tool_error / gr / find_run / find_any と、ファイル名の検査の部品 (NAME_NL から nl_check まで) は tools/verify.sh の同名の定義と同じ内容
+# (同期して保つこと)。
 # 検査ツール自体の失敗は「違反なし」と区別する。
 #   grep の終了状態: 0 = 一致あり、1 = 一致なし、2 以上 = エラー。エラーを一致なしと同一視すると
 #   検査が黙って無効になるため、エラーは常に違反メッセージとは別の内部エラーとして fail にする。
@@ -66,6 +72,59 @@ find_run() {
   fi
 }
 
+# find_any <検査名> <find の引数...>: find が 1 件でも出力すれば 0、無ければ 1。
+# (出力は find_run と同じ $FIND_OUT。次の find_run / find_any で上書きされる)
+find_any() {
+  find_run "$@"
+  [ -s "$FIND_OUT" ]
+}
+
+# 検査できないファイル名 (tools/verify.sh と同じ定義。検査するのは $SKILL_DIR/examples と $SKILL_DIR/references の下の全てのエントリ)。
+# このスクリプトの一覧は 1 行 1 パスのファイルで、read -r で 1 行ずつ読み、パスは常にクォートして grep へ渡すので、空白・glob 文字・" ・ \ ・ : を
+# 含む名前でも別のファイルにはならない。扱えないのは、改行を含む名前 (一覧の 1 行が 2 つの別のパスに割れ、読めずに内部エラーになるか、
+# 両方が実在すれば黙って飛ばす) と、メッセージに出すパスの制御文字・バックスラッシュ (dash の echo が書き換える) だけである。それ以外の
+# * ? [ " \ : 先頭の - まで弾くのは、「検査できるファイル名」の定義を tools/verify.sh (ゲートでは先に走り、同じ名前を弾く) と 1 つに保つため。
+# 空白・他の ASCII 制御文字・改行・* ? [ " \ : と、先頭の - が対象で、制御文字は ? で表す。
+# UNSAFE_NAME_RE は grep -E の式。制御文字はロケールに依らないよう、文字クラスではなく実際のバイトで並べる (改行は 1 行に入らないので除く)。
+NAME_NL='
+'
+NAME_CTRL="$(printf '\001\002\003\004\005\006\007\010\011\013\014\015\016\017\020\021\022\023\024\025\026\027\030\031\032\033\034\035\036\037\177')"
+UNSAFE_NAME_RE="[$NAME_CTRL *?[\"\\\\:]|^-"
+NAME_BAD="$TMPDIR_CHECK/name-bad.txt"
+NAME_FIRST="$TMPDIR_CHECK/name-first.txt"
+NAME_SHOWN="$TMPDIR_CHECK/name-shown.txt"
+
+# unverifiable_name_fail <ファイル>: ファイルの内容 (検査できないパス 1 件。改行を含むパスは複数行) を違反として報告する。
+# 制御文字と改行は ? で表すので、メッセージは 1 行になる。
+unverifiable_name_fail() {
+  _un_st=0
+  LC_ALL=C tr "$NAME_CTRL$NAME_NL" '[?*]' < "$1" > "$NAME_SHOWN" 2> "$TMPDIR_CHECK/tool.err" || _un_st=$?
+  if [ "$_un_st" -ne 0 ]; then
+    tool_error "検査できないファイル名の表示" tr "$_un_st" "$TMPDIR_CHECK/tool.err"
+  fi
+  echo >> "$NAME_SHOWN"
+  IFS= read -r _un_p < "$NAME_SHOWN"
+  _un_p="${_un_p%?}"
+  fail "unverifiable file name found: ${_un_p#./}"
+}
+
+# names_check <検査名> <一覧ファイル>: 一覧 (1 行 1 パス) に検査できない名前があれば、最初の 1 件で fail にする。
+names_check() {
+  if gr "$1 (検査できないファイル名)" -aE "$UNSAFE_NAME_RE" "$2" > "$NAME_BAD"; then
+    IFS= read -r _nc_p < "$NAME_BAD"
+    printf '%s\n' "$_nc_p" > "$NAME_FIRST"
+    unverifiable_name_fail "$NAME_FIRST"
+  fi
+}
+
+# nl_check <検査名> <find の引数...>: 一覧を作る探索と同じ引数 (ルート・prune・リンクの扱い) に -path "*改行*" を足して find を実行し、
+# 改行を含むパスが 1 件でもあれば fail にする。行単位の一覧には改行を含む名前を表せない。
+nl_check() {
+  if find_any "$@"; then
+    unverifiable_name_fail "$FIND_OUT"
+  fi
+}
+
 SRC_DIR="src"
 SKILL_DIR="skills/nativum-ui"
 
@@ -96,11 +155,19 @@ if [ ! -f "$SKILL_DIR/examples/popover.html" ]; then
   fail "skill examples に popover.html がありません"
 fi
 
-# 検査対象ファイル: examples/*.html と references/**/*.md (一覧は $FIND_OUT、1 行 1 ファイル)
+# 検査対象ファイル: examples/*.html と references/**/*.md (一覧は $EXAMPLE_FILES、1 行 1 ファイル)
 find_run "検査対象ファイルの探索" "$SKILL_DIR/examples" "$SKILL_DIR/references" \( -name '*.html' -o -name '*.md' \)
 if [ ! -s "$FIND_OUT" ]; then
   fail "検査対象ファイルが見つかりません"
 fi
+EXAMPLE_FILES="$TMPDIR_CHECK/example-files.txt"
+cp "$FIND_OUT" "$EXAMPLE_FILES"
+
+# ファイル名の検査: 2 つのディレクトリの下の全てのエントリ (種類を問わない。上の探索と同じくリンクは辿らない。一覧には入らない
+# ディレクトリ・リンク・他の拡張子のファイルも含む) の名前を、一覧を読む前に検査する。改行は find 自身で見つけ、他は出力に names_check をかける。
+nl_check "ファイル名の検査 (改行を含む名前)" "$SKILL_DIR/examples" "$SKILL_DIR/references" -path "*$NAME_NL*"
+find_run "ファイル名の検査" "$SKILL_DIR/examples" "$SKILL_DIR/references"
+names_check "ファイル名の検査" "$FIND_OUT"
 
 CLASS_ATTRS="$TMPDIR_CHECK/class-attrs.txt"
 CLASS_RAW="$TMPDIR_CHECK/class-names.raw"
@@ -131,6 +198,6 @@ while IFS= read -r f; do
       fail "$f が存在しないトークンを参照しています: $tok"
     fi
   done < "$TOKEN_NAMES"
-done < "$FIND_OUT"
+done < "$EXAMPLE_FILES"
 
 echo "EXAMPLES OK — skill の examples / references のクラス・トークンは src/ と整合しています"

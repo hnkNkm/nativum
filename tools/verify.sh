@@ -17,8 +17,9 @@
 # 拡張子がそれ以外のファイルは先頭を見て markup か判定し、HTML として検査する / 検査できない文書型として
 # fail にする (下記 sniff_list / sniff_classify)。HTML・CSS の対象は NUL バイトを含んではならない (nul_check)。
 #
-# 検査の対象にするファイルの一覧は、何かを読む前に 0 で全て作り、反復する前に名前を検査する。空白・制御文字・glob 文字等を含む名前は
-# 一覧を未クォートで反復できず、別のファイルを検査したり黙って落としたりするので、検査できない名前として fail にする (下記 UNSAFE_NAME_RE)。
+# 検査の対象にするファイルの一覧は、何かを読む前に 0 で全て作る。その前に、木全体のエントリ (ファイル・ディレクトリ・リンク。リンク切れも) の名前を
+# 検査する (下記 tree_names_check)。空白・制御文字・glob 文字等を含む名前は一覧を未クォートで反復できず、別のファイルを検査したり黙って落としたり
+# するので、検査できない名前として fail にする (下記 UNSAFE_NAME_RE)。
 # ローカルモードの git の状態 (作業ツリー・git なし・作業ツリーの外・git の失敗) は GIT_STATE で 1 回だけ決める。リポジトリの中で git が
 # 失敗したときは「作業ツリーではない」ではなく内部エラーにする。
 #
@@ -73,6 +74,8 @@ trap 'rm -r "$TMPDIR_CHECK"' EXIT HUP INT TERM
 #   検査が黙って無効になるため、エラーは常に違反メッセージとは別の内部エラーとして fail にする。
 #   POSIX sh には pipefail が無いので、パイプの前段は中間ファイル ($TMPDIR_CHECK) へ出力して
 #   終了状態を個別に見る。fail は exit するため、gr / find_run / find_any はパイプや $( ) の中では使わない。
+#   tool_error / gr / find_run / find_any と、下記のファイル名の検査の部品 (NAME_NL から nl_check まで) は tools/check-skill-examples.sh に
+#   同じ内容の複製がある。変更するときは両方を同期して保つこと。
 tool_error() { # $1 = 検査名, $2 = ツール名, $3 = 終了状態, $4 = ツールの stderr を保存したファイル
   fail "内部エラー: 検査「$1」の $2 が終了状態 $3 で失敗しました (違反の有無を判定できません): $(head -n 3 "$4" | tr '\n' ' ')"
 }
@@ -158,6 +161,26 @@ nl_check() {
   if find_any "$@"; then
     unverifiable_name_fail "$FIND_OUT"
   fi
+}
+
+# tree_names_check <検査名>: 木全体のエントリの名前を、種類を問わず (ファイル・ディレクトリ・リンク。リンク切れ・ディレクトリへのリンクも)
+# 検査する。一覧を作る探索は [ -f ] で絞るので、これらは一覧に入らず、名前が検査されないままになる。次の 2 つの探索が出す全てのエントリを検査する。
+#   (A) 公式ルート src examples skills: find -L (一覧を作る探索と同じ。リンクを辿る)。
+#   (B) リポジトリ全体: リンクを辿らず、SNIFF_PRUNE を prune する (ローカルでは先頭が . の最上位エントリを全て、厳格モードでは .git だけ)。
+#       ローカルで prune される先頭が . のエントリの下の追跡対象は、GIT_STATE のブロックが索引で検査する。
+# 改行は find 自身で見つけ (nl_check)、他は探索の出力に names_check をかける。(B) のパスは ./ 付きで出るが、先頭の - の規則は以降のスクリプトが
+# 使う形 (./ なし) に掛けるので、./ を外した一覧を検査する (報告するパスも ./ なし)。
+TREE_NAMES="$TMPDIR_CHECK/tree-names.txt"
+tree_names_check() {
+  nl_check "$1 (公式ルートの改行を含む名前)" -L src examples skills -path "*$NAME_NL*"
+  nl_check "$1 (リポジトリ全体の改行を含む名前)" . \( -path "$SNIFF_PRUNE" \) -prune -o -path "*$NAME_NL*" -print
+  find_run "$1 (公式ルート)" -L src examples skills
+  names_check "$1 (公式ルート)" "$FIND_OUT"
+  find_run "$1 (リポジトリ全体)" . \( -path "$SNIFF_PRUNE" \) -prune -o -print
+  while IFS= read -r _tn_p; do
+    printf '%s\n' "${_tn_p#./}"
+  done < "$FIND_OUT" > "$TREE_NAMES"
+  names_check "$1 (リポジトリ全体)" "$TREE_NAMES"
 }
 
 # scan_set <検査名> <公式ルート (空白区切り)> <find の名前条件...>: 検査対象ファイルの一覧を作る。
@@ -315,7 +338,7 @@ fi
 #   (B) の prune で .github/release-notes/ のような追跡対象の markdown が CI の厳格モードでしか検査されなくなるのを防ぐ。
 #   .omp/ 等の未追跡のツール状態は索引に無いので入らない。名前の条件は find の -iname '*.md' -o -iname '*.markdown' と同じ。
 #   [ -f ] (作業ツリーから消したファイルは落ちる) と sort -u は (B) と同じ。git は呼ばない (状態と索引は上の GIT_STATE で 1 回だけ決める)。
-#   一覧の名前は検査できる名前だけ (nl_check と names_check。索引の名前は GIT_STATE のブロックで検査済み)。
+#   一覧の名前の検査は 0 の tree_names_check と GIT_STATE のブロック (索引) が引き受ける (0 の説明を参照)。
 MD_OFFICIAL="$TMPDIR_CHECK/md-official.txt"
 MD_REPO="$TMPDIR_CHECK/md-repo.txt"
 MD_LIST="$TMPDIR_CHECK/md-list.txt"
@@ -323,11 +346,8 @@ MD_STRIPPED="$TMPDIR_CHECK/md-stripped.txt"
 MD_DOT="$TMPDIR_CHECK/md-dot.txt"
 MD_GIT="$TMPDIR_CHECK/md-git.txt"
 md_set() {
-  nl_check "markdown 検査対象の探索 (公式ルートの改行を含む名前)" -L examples skills -type f \( -iname '*.md' -o -iname '*.markdown' \) -path "*$NAME_NL*"
   find_run "markdown 検査対象の探索 (公式ルート)" -L examples skills -type f \( -iname '*.md' -o -iname '*.markdown' \)
   cp "$FIND_OUT" "$MD_OFFICIAL"
-  nl_check "markdown 検査対象の探索 (リポジトリ全体の改行を含む名前)" . \( -path "$SNIFF_PRUNE" \) -prune -o \
-    \( -type f -o -type l \) \( -iname '*.md' -o -iname '*.markdown' \) -path "*$NAME_NL*" -print
   find_run "markdown 検査対象の探索 (リポジトリ全体)" . \( -path "$SNIFF_PRUNE" \) -prune -o \
     \( -type f -o -type l \) \( -iname '*.md' -o -iname '*.markdown' \) -print
   : > "$MD_REPO"
@@ -349,7 +369,6 @@ md_set() {
     done < "$MD_DOT"
   fi
   sort_union "markdown 検査対象の和集合" "$MD_LIST" "$MD_OFFICIAL" "$MD_REPO" "$MD_GIT"
-  names_check "markdown 検査対象" "$MD_LIST"
 }
 
 # sniff_list <検査名> <公式ルート (空白区切り)> <除外する名前条件...>: 内容判定 (7a) の対象 (除外する名前条件に合わないファイル) を
@@ -361,11 +380,8 @@ sniff_list() {
   _sn_name="$1"
   _sn_roots="$2"
   shift 2
-  nl_check "$_sn_name (公式ルートの改行を含む名前)" -L $_sn_roots -type f ! \( "$@" \) -path "*$NAME_NL*"
   find_run "$_sn_name (公式ルート)" -L $_sn_roots -type f ! \( "$@" \)
   cp "$FIND_OUT" "$SNIFF_OFFICIAL"
-  nl_check "$_sn_name (リポジトリ全体の改行を含む名前)" . \( -path "$SNIFF_PRUNE" \) -prune -o \
-    \( -type f -o -type l \) ! \( "$@" \) -path "*$NAME_NL*" -print
   find_run "$_sn_name (リポジトリ全体)" . \( -path "$SNIFF_PRUNE" \) -prune -o \
     \( -type f -o -type l \) ! \( "$@" \) -print
   : > "$SNIFF_REPO"
@@ -375,14 +391,20 @@ sniff_list() {
     fi
   done < "$FIND_OUT"
   sort_union "$_sn_name" "$SNIFF_LIST" "$SNIFF_OFFICIAL" "$SNIFF_REPO"
-  names_check "$_sn_name" "$SNIFF_LIST"
 }
 
-# 0. 検査対象ファイルの一覧と、検査できないファイル名の検査。CSS・HTML・XML として解釈される文書型・内容判定・markdown の一覧を、
-#    何かを読む前にここで全て作る (リポジトリの中身を読むのは、内容判定の分類 (sniff_classify) と後の検査)。一覧を作る探索ごとに、
-#    検査できない名前を見つけたらそこで fail にする (scan_set / sniff_list / md_set の nl_check と names_check。索引の名前は上の
-#    GIT_STATE のブロック)。以降の検査は、ここで保存した一覧を未クォートで反復してよい (名前に空白・glob 文字が無いため)。
+# 0. 検査対象ファイルの一覧と、検査できないファイル名の検査。まず tree_names_check が、何かを読む前に木全体のエントリの名前を検査し、
+#    CSS・HTML・XML として解釈される文書型・内容判定・markdown の一覧は、その後ここで全て作る (リポジトリの中身を読むのは、内容判定の分類
+#    (sniff_classify) と後の検査)。不変条件: 反復する一覧の全てのパスは、使う前に名前を検査済みである。根拠:
+#      - sniff_list と md_set の (A) (src examples skills の find -L の -type f) は tree_names_check (A) の部分集合。(B) (SNIFF_PRUNE を prune し、
+#        リンクを辿らず、-type f / -type l を [ -f ] で絞って ./ を外す) は tree_names_check (B) の部分集合。md_set の (C) は GIT_INDEX の部分集合で、
+#        索引は上の GIT_STATE のブロックが検査済み (MD_GIT は worktree のときだけ作られる)。そこで sniff_list と md_set は自分では検査しない。
+#      - scan_set の (A) は tree_names_check (A) の部分集合だが、(B) は PRUNE_EXPR を使うので、ローカルでは tree_names_check (B) が prune する
+#        先頭が . の最上位エントリ (.github/ 等。.git .direnv .opencode を除く) の下の未追跡のパスにも届く。索引は追跡対象しか見ないので、
+#        scan_set は自分でも検査する (nl_check と names_check)。
+#    以降の検査は、ここで保存した一覧を未クォートで反復してよい (名前に空白・glob 文字が無いため)。
 #    公式ルートの HTML ($HTML_OFFICIAL) の有無は 7 で判定する。
+tree_names_check "木全体のファイル名の検査"
 CSS_LIST="$TMPDIR_CHECK/css-list.txt"
 HTML_OFFICIAL="$TMPDIR_CHECK/html-official.txt"
 HTML_SCAN_LIST="$TMPDIR_CHECK/html-scan-list.txt"
