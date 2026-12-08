@@ -510,10 +510,13 @@ md_set
 #    -iname で拡張子の大小文字を無視し、mjs/cjs/mts/cts も含める
 #    シンボリックリンクも名前で検査する (-type l)。リンクは辿らない (ツリー内に /nix/store 等への
 #    リンクがあっても、リンク先は走査しない)。リンク先が何であっても、名前が .js なら違反。
+#    *.mdx *.vue *.svelte *.astro も同じ扱い: JavaScript / TypeScript を埋め込むことが形式の定義である component 形式で (import・式・script)、
+#    ここの grep は中身を確実には検査できないので、名前だけで違反にする (拡張子の大小文字は無視。リンクの名前も同じ)。
 if find_any "JS/TS runtime file" . \( $PRUNE_EXPR \) -prune -o \
     \( -type f -o -type l \) \( \
       -iname '*.js' -o -iname '*.jsx' -o -iname '*.ts' -o -iname '*.tsx' \
       -o -iname '*.mjs' -o -iname '*.cjs' -o -iname '*.mts' -o -iname '*.cts' \
+      -o -iname '*.mdx' -o -iname '*.vue' -o -iname '*.svelte' -o -iname '*.astro' \
     \) -print; then
   fail "JavaScript/TypeScript runtime file found (CoreはHTML+CSS only)"
 fi
@@ -660,9 +663,12 @@ BEGIN {
 
 # decode_run <検査名> <ent> <css> <入力> <出力>: DECODE_AWK で入力をデコードして出力へ書く。awk の失敗は内部エラー
 # (デコードされていないファイルを黙って検査しない)。パイプの途中に置かないため終了状態を直接見られる。
+# 入力ファイルは標準入力で渡し、awk のオペランドにはしない: awk は name=value の形のオペランドを変数代入として読むので (リポジトリ直下の a=b.html 等)、
+# ファイルを読まずにスクリプトの標準入力 (CI では空、端末では待ち続ける) を読み、中身を検査しないまま通してしまう。2> を < より先に置くので、< の失敗
+# (読めないファイル) の診断も tool.err に入り、終了状態は 0 でなく、内部エラーになる。
 decode_run() {
   _dr_st=0
-  LC_ALL=C awk -v ent="$2" -v css="$3" "$DECODE_AWK" "$4" > "$5" 2> "$TMPDIR_CHECK/tool.err" || _dr_st=$?
+  LC_ALL=C awk -v ent="$2" -v css="$3" "$DECODE_AWK" 2> "$TMPDIR_CHECK/tool.err" < "$4" > "$5" || _dr_st=$?
   if [ "$_dr_st" -ne 0 ]; then
     tool_error "$1" awk "$_dr_st" "$TMPDIR_CHECK/tool.err"
   fi
@@ -839,6 +845,18 @@ for f in $CSS_FILES; do
     fail "non-.css @import found in CSS"
   fi
 done
+
+# 6c. CSS のテンプレート構文。Jekyll は front matter で始まる任意のファイルに Liquid を走らせ、他の生成ツールも設定で CSS をテンプレートとして展開できる。
+#    展開後に url( の中身が remote になったり (url( の直後に { { site.cdn } } を置いた形)、テンプレートのコメントが url( や @import を分けたりするので
+#    (ur{# c #}l( は展開後に url( になる)、上の検査はこれらを見られない。HTML・markdown と同じく、正規化・デコードしない生のテキストで { の直後が { % # のどれかなら違反。
+#    対象は上の CSS の検査と同じ $CSS_FILES。上の検査より後なので、既存の結果のメッセージは変わらない。パスは上の検査と同じく先に標準出力へ出す (最初の 1 件)。
+#    過大検出: ネストした id セレクタを空白なしで書く圧縮済みの CSS (@media print{#nav{…}}) も違反になる。{ の後ろに空白か改行を入れて書き直す。
+CSS_TPL="$TMPDIR_CHECK/css-template.txt"
+if gr "server-side template 構文 (CSS の {{ / {% / {#)" -alE '\{[{%#]' $CSS_FILES /dev/null > "$CSS_TPL"; then
+  IFS= read -r f < "$CSS_TPL"
+  echo "$f"
+  fail "server-side template tag found in CSS"
+fi
 
 # 7a. 拡張子に依らない内容判定 (HTML として解釈されるファイルの検出) の部品。
 #   ブラウザや Content-Type を付けないサーバは、拡張子が何であれ先頭が markup のファイルを HTML として解釈する
@@ -1186,7 +1204,7 @@ md_strip_run() {
   if [ "$_ms_st" -ne 0 ]; then
     tool_error "$1 (フラグファイルの初期化)" 書き込み "$_ms_st" "$TMPDIR_CHECK/tool.err"
   fi
-  LC_ALL=C awk -v FLAG="$MD_FLAG" "$MD_AWK" "$2" > "$3" 2> "$TMPDIR_CHECK/tool.err" || _ms_st=$?
+  LC_ALL=C awk -v FLAG="$MD_FLAG" "$MD_AWK" 2> "$TMPDIR_CHECK/tool.err" < "$2" > "$3" || _ms_st=$?
   if [ "$_ms_st" -ne 0 ]; then
     tool_error "$1" awk "$_ms_st" "$TMPDIR_CHECK/tool.err"
   fi
@@ -1267,6 +1285,131 @@ md_selftest "destination のバックスラッシュ (次の行の > の後ろ�
 printf '\357\273\277# t\n\n`x`\n' > "$MD_SAMPLE_IN"
 printf '\357\273\277# t\n\n`x`\n' > "$MD_SAMPLE_RAW"
 md_selftest "BOM は dead (行頭の BOM を壊さない)" ""
+
+# 7b'. markdown の属性リスト構文の検査 (下の 8b'' の (続き 3) が使う) の部品。kramdown・Python-Markdown (attr_list)・markdown-it-attrs・Pandoc は { } の中の key=value を
+#   要素の属性にし、Pandoc はコードの直後の {=html} (raw 属性) をそのまま HTML にする。renderer ごとにコードの扱いも違うので、コードの除去はせず、生の行を見る。
+#   1 つの awk プログラム (MD_ATTR_AWK) が次の 3 つのどれかに当たる最小の行番号を出す (無ければ何も出さない)。違反の行は、既存の規則と同じく 1 件だけ報告する。
+#   (i)   { の直後が : (kramdown の IAL・ALD・拡張は全て { : で始まる)
+#   (iii) 1 行の中で、{ の後ろに } 以外のバイトが続き、= が来て、} 以外のバイトが続き、} が来る (値の中の { では止まらない: { onclick=x//{ })
+#   (M)   { の後ろに、{ } " ' ` ( [ ; < のどれでもないバイトだけが続いて = が来る。改行はまたいでよいが、空行 (空白・TAB・CR だけの行) はまたがない。違反の行は { のある行。
+#         Pandoc の属性は { と最初の = の間に識別子・#id・.class・- と空白 (改行は 1 つずつ) しか置けず、(M) はその必要条件を広げた (過大側の) 規則で、閉じの } を要らない
+#         ({onclick=x を次の行の } で閉じる形も拾う)。{= (Pandoc の raw 属性) も含む。
+#   (M) の状態は 1 つだけで足りる: 次の { は前の走査の停止バイトなので、走査は同時に 2 つ走らない。最小の行が確定したら (走査中の { が無いか、その行が最小より後なら) 読むのをやめる。
+#   awk は LC_ALL=C。BSD awk / gawk / mawk のどれでも同じ結果になる機能だけで書く (interval 式なし。長い行でも文字ごとには回らず、index と match で先へ飛ぶ)。
+#   md_attr_run は md_strip_run と同じ形 (awk の失敗は内部エラー)。ファイルは標準入力から渡す (awk は a=b.md のようなオペランドを変数代入として読むため)。
+MD_ATTR_AWK='
+BEGIN {
+  dq = "\""; sq = sprintf("%c", 39)
+  STOP = "[[{}" dq sq "`(;<=]"
+  best = 0; act = 0; actstart = 0
+}
+function hit(n) { if (best == 0 || n < best) best = n }
+{
+  s = $0
+  if (s ~ /^[ \t\r]*$/) act = 0
+  else {
+    if (index(s, "{:") > 0) hit(NR)
+    t = s
+    while ((p = index(t, "{")) > 0) {
+      t = substr(t, p + 1)
+      q = index(t, "}")
+      if (q == 0) break
+      if (index(substr(t, 1, q - 1), "=") > 0) { hit(NR); break }
+      t = substr(t, q + 1)
+    }
+    u = s
+    if (act) {
+      m = match(u, STOP)
+      if (m == 0) u = ""
+      else {
+        c = substr(u, m, 1)
+        act = 0
+        if (c == "=") { hit(actstart); u = "" }
+        else if (c == "{") u = substr(u, m)
+        else u = substr(u, m + 1)
+      }
+    }
+    while (u != "" && (p = index(u, "{")) > 0) {
+      u = substr(u, p + 1)
+      m = match(u, STOP)
+      if (m == 0) { act = 1; actstart = NR; break }
+      c = substr(u, m, 1)
+      if (c == "=") { hit(NR); break }
+      if (c == "{") u = substr(u, m)
+      else u = substr(u, m + 1)
+    }
+  }
+  if (best > 0 && (!act || actstart >= best)) exit
+}
+END { if (best > 0) print best }
+'
+MD_ATTR_IN="$TMPDIR_CHECK/md-attr-in.txt"
+MD_ATTR="$TMPDIR_CHECK/md-attr.txt"
+
+# md_attr_run <検査名> <入力> <出力>: MD_ATTR_AWK で入力を調べ、最小の違反の行番号を出力へ書く (違反なしは空)。awk の失敗は内部エラー。
+md_attr_run() {
+  _ma_st=0
+  LC_ALL=C awk "$MD_ATTR_AWK" 2> "$TMPDIR_CHECK/tool.err" < "$2" > "$3" || _ma_st=$?
+  if [ "$_ma_st" -ne 0 ]; then
+    tool_error "$1" awk "$_ma_st" "$TMPDIR_CHECK/tool.err"
+  fi
+}
+
+# 自己テスト: 固定の入力 ($MD_ATTR_IN) を調べて、期待する行番号 (違反なしは空) と比べる。一致しなければ検査を続けない。
+md_attr_selftest() { # $1 = 名前, $2 = 期待する行番号
+  md_attr_run "markdown の属性リスト構文の自己テスト ($1)" "$MD_ATTR_IN" "$MD_ATTR"
+  _ma_got=""
+  if [ -s "$MD_ATTR" ]; then
+    IFS= read -r _ma_got < "$MD_ATTR"
+  fi
+  if [ "$_ma_got" != "$2" ]; then
+    fail "内部エラー: markdown の属性リスト構文の自己テスト ($1) が期待と一致しません (この環境の awk では属性リスト構文を正しく扱えず、検査を行えません)"
+  fi
+}
+MD_CR="$(printf '\r')"
+printf '%s\n' 'Hello' 'use {n,m} and ${VAR} and { } and f(x) = {1, 2} and a = b' '' 'x = {' '  1' '}' '{' '  "a": "b=c"' '}' '日本語 {あ} と' > "$MD_ATTR_IN"
+md_attr_selftest "違反なし (= の無い { } ・ = が } の後ろ・ = の前に引用符・閉じる複数行の {)" ""
+printf '%s\n' 'a' 'b {: c' > "$MD_ATTR_IN"
+md_attr_selftest "規則 (i)" "2"
+printf '%s\n' 'a' '{"a"="b{" }' > "$MD_ATTR_IN"
+md_attr_selftest "規則 (iii) (値の中の { の後ろにも = と } が続く)" "2"
+printf '%s\n' 'x' '{ "a" = "b" }' > "$MD_ATTR_IN"
+md_attr_selftest "規則 (iii) (= の前に引用符)" "2"
+printf '%s\n' 'a' 'b {' '  x=1' > "$MD_ATTR_IN"
+md_attr_selftest "規則 (M) (改行をまたぐ。違反の行は { の行)" "2"
+printf '%s\n' '{onclick=alert(1)' '}' > "$MD_ATTR_IN"
+md_attr_selftest "規則 (M) (閉じの } が次の行)" "1"
+printf '%s\n' 'a{=html}' > "$MD_ATTR_IN"
+md_attr_selftest "規則 (M) ({= )" "1"
+printf '%s\n' 'あ {日本語 y=1' > "$MD_ATTR_IN"
+md_attr_selftest "規則 (M) (非 ASCII のバイトは停止バイトでない)" "1"
+printf '%s\n' 'x {' '' 'a=1' > "$MD_ATTR_IN"
+md_attr_selftest "空行 (空の行) で走査が終わる" ""
+printf '%s\n' 'x {' "$TB $TB" 'a=1' > "$MD_ATTR_IN"
+md_attr_selftest "空行 (空白と TAB だけの行) で走査が終わる" ""
+printf '%s\n' "x {$MD_CR" "$MD_CR" 'a=1' > "$MD_ATTR_IN"
+md_attr_selftest "空行 (CR だけの行) で走査が終わる" ""
+for _ma_o in '\175' '\042' '\047' '\140' '\050' '\133' '\073' '\074'; do
+  _ma_b="$(printf "$_ma_o")"
+  printf '%s\n' "x {a${_ma_b}b=1" > "$MD_ATTR_IN"
+  md_attr_selftest "停止バイト $_ma_o (同じ行)" ""
+  printf '%s\n' 'x {a' "${_ma_b}b=1" > "$MD_ATTR_IN"
+  md_attr_selftest "停止バイト $_ma_o (次の行の先頭)" ""
+done
+printf '%s\n' 'x {a{b=1' > "$MD_ATTR_IN"
+md_attr_selftest "停止バイト { (次の { が新しい走査を始める)" "1"
+printf '%s\n%s' 'a' 'b {c=1' > "$MD_ATTR_IN"
+md_attr_selftest "最後の行に改行が無い ((M))" "2"
+printf '%s\n%s' '{' 'a=1' > "$MD_ATTR_IN"
+md_attr_selftest "最後の行に改行が無い (走査が最後の行で終わる)" "1"
+printf '%s\n%s' 'a' 'b{:' > "$MD_ATTR_IN"
+md_attr_selftest "最後の行に改行が無い ((i))" "2"
+printf '%s\n' 'x {' 'a=1' 'q{:' > "$MD_ATTR_IN"
+md_attr_selftest "最小の行 ((M) が後の (i) より前)" "1"
+printf '%s\n' '{' 'a {x=1}' > "$MD_ATTR_IN"
+md_attr_selftest "前の走査は次の { で止まる" "2"
+printf '%s\n' 'q{:' '{' 'a=1' > "$MD_ATTR_IN"
+md_attr_selftest "最小の行 ((i) が後の (M) より前)" "1"
 
 # 7. remote / 実行可能 markup が存在しない (HTML — examples/ skills/ とリポジトリ全体の全 *.html / *.htm / *.shtml)
 #    相対・同一文書の form action ("#", "/login") は許可。
@@ -1540,25 +1683,44 @@ fi
 # 8b''. (続き) server-side template tag は official examples に置かない。サーバが解釈するコードで、ここでは内容を検査できない。
 #    (a) 正規化コピー上の <? と <% (リテラル): <?php … ?> / <?= … ?> / <% … %>。コード例の &lt;?php は < が
 #        デコードされないので無害に残る。.html が <?xml 宣言で始まる場合もこの検査で fail になる (意図した動作)。
-#    (b) HTML の検査対象 ($HTML_FILES。markdown は含まない。markdown は次の (c)) の生のテキストの {{ と {% (Liquid / Jinja / Twig / Go 等)。
+#    (b) HTML の検査対象 ($HTML_FILES。markdown は含まない。markdown は次の (c)) の生のテキストの {{ と {% と {# (Liquid / Jinja / Twig / Nunjucks / Go 等。
+#        {# ... #} はコメントで出力から消えるので、<scr{# x #}ipt> は <script> に、on{##}error= は on 属性になる)。
 #        テンプレートエンジンはソースを読むので、正規化・デコードしたコピーではなく生のファイルを見る
 #        (コード例の &#123;&#123; は通る)。
 if gr "server-side template tag" -E '<[?%]' "$HTML_FLAT" > /dev/null \
-  || gr "server-side template 構文 ({{ / {%)" -E '\{[{%]' $HTML_FILES > /dev/null; then
+  || gr "server-side template 構文 ({{ / {% / {#)" -E '\{[{%#]' $HTML_FILES > /dev/null; then
   fail "server-side template tag found in official examples"
 fi
 
-# 8b''. (続き 2) markdown の {{ と {%。(b) と同じ理由で生のテキストを見る。Jekyll (Liquid)・Eleventy・Hugo・Zola・MkDocs 等の静的サイト
+# 8b''. (続き 2) markdown の {{ と {% と {#。(b) と同じ理由で生のテキストを見る。Jekyll (Liquid)・Eleventy・Hugo・Zola・MkDocs 等の静的サイト
 #    生成ツールは markdown renderer の前に、ソースへテンプレートエンジンを走らせる。コードブロックの中も展開するので、
-#    コードの除去はせず、散文・inline code・fenced code のどこでも { の直後が { または % なら違反 (最初の 1 件のパスと行番号を出す)。
+#    コードの除去はせず、散文・inline code・fenced code のどこでも { の直後が { % # のどれかなら違反 (最初の 1 件のパスと行番号を出す)。
 #    表示したいときは、コードの外で &#123;&#123; と書く。/dev/null は、一覧が空でも grep が標準入力を読まず、
 #    常にパスを出力するための追加のオペランド (-a: 不正なバイト列のファイルでも「Binary file matches」ではなく行を出させる)。
 MD_TPL="$TMPDIR_CHECK/md-template.txt"
-if gr "server-side template 構文 (markdown の {{ / {%)" -anE '\{[{%]' $MD_FILES /dev/null > "$MD_TPL"; then
+if gr "server-side template 構文 (markdown の {{ / {% / {#)" -anE '\{[{%#]' $MD_FILES /dev/null > "$MD_TPL"; then
   IFS= read -r MD_TLINE < "$MD_TPL"
   MD_TREST="${MD_TLINE#*:}"
   fail "server-side template tag found in markdown: ${MD_TLINE%%:*}:${MD_TREST%%:*}"
 fi
+
+# 8b''. (続き 3) markdown の属性リスト構文 (部品と自己テストは上の 7b')。kramdown (IAL・ALD・拡張)・Python-Markdown (attr_list。コロンなしの { onclick=x } も)・markdown-it-attrs・
+#    Pandoc (属性と、コードの直後の {=html} という raw 属性) は、{ } の中の key=value を要素の属性にし、raw 属性は内容をそのまま HTML として出力する。
+#    cmark-gfm はそれらを本文のままにするが、renderer は文書ごとに違うので、同じ文書が別の renderer で生きた on 属性・remote の src・style・<script> になる。
+#    既存の検査は引用符付きの on…="…" と javascript: を偶然拾うだけで、引用符なしの値・remote の src・style・raw 属性は拾えない。
+#    コードかどうかも renderer ごとに違う (fenced code を持たない Python-Markdown、GFM でない kramdown) ので、(テンプレート構文と同じく) コードの除去はせず、
+#    markdown の全ての行を生のまま見る。規則は 7b' の (i) (iii) (M)。ファイルごとに awk を 1 回走らせ、一覧の最初のファイルの最小の行番号を 1 件だけ報告する。
+#    表示したいときは、コードの外で &#123; と書く。HTML のファイルは対象外 (HTML の属性は上の検査が見る)。
+#    過大検出 (どれも違反になる。書き直す): (M) の形の { の後ろに = が来る文章 (引用符・括弧・; ・< ・波括弧を挟まない { … = … )、fence の中の波括弧のブロック (波括弧の行の次の行に = のある代入・
+#    シェル関数の本文)、1 行の中の { } に = を含む CSS (alpha(opacity=50))・JSON の文字列・${X:=y}、{ = x }、見出しの {#id} (テンプレートのコメントとして先に失敗する)。
+#    扱わないもの: 波括弧を使わない属性 (MultiMarkdown 風の key=value だけの行) と、上の 4 つの renderer 以外の拡張。
+for f in $MD_FILES; do
+  md_attr_run "markdown の属性リスト構文" "$f" "$MD_ATTR"
+  if [ -s "$MD_ATTR" ]; then
+    IFS= read -r MD_ALINE < "$MD_ATTR"
+    fail "attribute list syntax found in markdown: $f:$MD_ALINE"
+  fi
+done
 
 # 8b'''. stylesheet の <link> の href は .css で終わること (? / # 以降と、引用符内の前後の空白は許容)。
 #    rel が stylesheet を空白区切りの token として含み、href を持つ <link> だけが対象 (href なしや他の rel は無視)。
