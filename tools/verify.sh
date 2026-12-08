@@ -737,6 +737,36 @@ flatten_run() {
 #   (<img src=ht<改行>tps://x>)。ping / srcset のリストは改行・タブでも区切られる。
 FF="$(printf '\f')"
 FFR="$FF*"
+
+# URL の先頭の制御文字: URL パーサは入力の先頭と末尾の C0 制御文字と空白 (0x00〜0x20) を取り除き (TAB / LF / CR は途中でも削除する)、
+#   値の先頭に 0x01 を置いた src="<0x01>https://host/" も remote を読み込む。空白 (09〜0D・20) は [[:space:]] とマーカーで既に読み飛ばしていて、
+#   文字参照 (&#1; &#x1F;) と CSS エスケープ (\1 \1f ) は DECODE_AWK が TAB (マーカー) にするので、残るのは生の 0x01〜0x08 と 0x0E〜0x1F である。
+#   H_CTL: その生のバイト (bracket expression の中身。0x00 は nul_check が先に拒否する。0x7F は取り除かれないので含めない)。
+#   HC: 制御文字の 0 個以上。HWC: 空白と制御文字の 0 個以上 (順序は問わない)。「URL の先頭の前の空白」を読み飛ばす箇所だけが使う (属性値の先頭
+#   (引用符の直後) と、url( ・ image-set( ・ @import の文字列の引用符の直後、refresh の url= の後、候補・token・item の先頭)。
+#   片側だけ: scheme の途中の制御文字 (ht<0x01>tps://) は URL パーサが削除しないので、パターンも許容しない (マーカーと違い、HC / HWC は先頭にだけ置く)。
+#   既知の過検出: 引用符なしの url(<0x01>https://…) は CSS では bad-url (何も読み込まない) だが、属性の url( と inline style では違反にする。
+H_CTL="$(printf '\001\002\003\004\005\006\007\010\016\017\020\021\022\023\024\025\026\027\030\031\032\033\034\035\036\037')"
+HC="[$H_CTL]*"
+HWC="[[:space:]$H_CTL]*"
+
+# 自己テスト (H_CTL): 生の制御文字を並べた bracket expression が、この環境の grep で 1 バイトずつ期待どおりに働くこと。BSD と GNU の grep、
+#   C ロケールでの動作の差を実行時に確かめる。入力は a<1 バイト>b の行 (最後は空の ab)。HC は 0x01 0x08 0x0E 0x1F と空だけ、
+#   HWC はそれに TAB・VT・FF・CR・空白を足したものだけに一致し、! と DEL (0x7F) には一致しない。
+CTL_IN="$TMPDIR_CHECK/ctl-in.txt"
+CTL_GOT="$TMPDIR_CHECK/ctl-got.txt"
+CTL_WANT="$TMPDIR_CHECK/ctl-want.txt"
+printf 'a\001b\na\010b\na\016b\na\037b\na\tb\na\013b\na\fb\na\rb\na b\na!b\na\177b\nab\n' > "$CTL_IN"
+printf 'a\001b\na\010b\na\016b\na\037b\nab\n' > "$CTL_WANT"
+if gr "H_CTL の自己テスト (HC)" -aE "^a${HC}b\$" "$CTL_IN" > "$CTL_GOT"; then :; fi
+if ! cmp -s "$CTL_WANT" "$CTL_GOT"; then
+  fail "内部エラー: 制御文字の自己テスト (HC) が期待と一致しません (この環境の grep では bracket expression の中の制御文字を正しく扱えず、検査を行えません)"
+fi
+printf 'a\001b\na\010b\na\016b\na\037b\na\tb\na\013b\na\fb\na\rb\na b\nab\n' > "$CTL_WANT"
+if gr "H_CTL の自己テスト (HWC)" -aE "^a${HWC}b\$" "$CTL_IN" > "$CTL_GOT"; then :; fi
+if ! cmp -s "$CTL_WANT" "$CTL_GOT"; then
+  fail "内部エラー: 制御文字の自己テスト (HWC) が期待と一致しません (この環境の grep では bracket expression の中の制御文字を正しく扱えず、検査を行えません)"
+fi
 ff_lit() {
   _fl_s="$1"
   _fl_o=""
@@ -758,6 +788,18 @@ H_FULL_R="$H_URL_R$FFR/$FFR/"
 H_FULL_P="/$FFR/"
 H_DATA="$(ff_lit data)$FFR:"
 H_JS="$(ff_lit javascript)$FFR:"
+
+# 引用符の文字参照 (H_QR) と引用符 (H_Q。リテラルまたは参照)。ブラウザは属性値の文字参照をデコードしてから CSS / refresh の値として読むので、
+# url(&quot;https://…&quot;) や image-set(&apos;//…&apos; 1x) は url("https://…") / image-set('//…' 1x) と同じく remote を読み込む。
+# DECODE_AWK は " ' & < > を (数値参照でも名前でも) 意図的にデコードしない (&lt;script src="https://…"&gt; を無害に残すため) ので、引用符を許す HTML の
+# 検査は、引用符のリテラルの代わりにこの断片も受け取る。参照の形: &quot; (; なしの &quot も。&QUOT; は grep -i が拾う)・&apos;・10 進 34 / 39・
+# 16 進 22 / 27 (x / X・先頭の 0 は任意個・; は省略可)。; なしの &#34 に桁が続けば別の文字 (&#341) だが、使うのは直後に URL の先頭形か空白が続くことを
+# 要求するパターンの中だけなので、取り違えない。
+# 使う場所: CSS として読まれる文脈の引用符だけ (url( / src( の中、image-set( 等の文字列、meta refresh の url= の後、inline style の文字列)。
+# 使わない場所: 属性値を囲む引用符 (src= の直後など)。src=&quot;https://…&quot; は値が引用符 1 文字で始まる相対 URL で、remote ではない。
+# 既知の過検出: ; なしの &quot の直後に英数字・= が続く形 (&quothttps://…) も引用符とみなす (ブラウザは属性値の中ではデコードしない)。
+H_QR="(&quot;?|&apos;|&#0*(34|39);?|&#x0*(22|27);?)"
+H_Q="([\"']|$H_QR)"
 
 # 6. remote リソースが存在しない (CSS側)
 #    url() / @import の直後 (任意の空白・引用符のあと) が http(s):// または //
@@ -791,16 +833,22 @@ fi
 #   font は @font-face ブロック内の url( と、font-family 宣言 (; { } を越えない) 内の url(。
 #   既知の過検出: コメントや文字列の中の url(https://…) / src("https://…") / image-set("https://…") 等も違反になる
 #   (行単位の検査と同じ)。data: の font を持つ @font-face も違反になる。
+#   文字列の remote URL (CSS_STR): url( 等の関数名に頼らず、文字列そのもの (引用符 + 任意の空白 + remote の先頭形) を見る。:root{--u:"https://…"} に
+#   image-set(var(--u) 1x) が続くと、url( / image-set( の中に文字列が無くても画像を読み込むため。引用符の直前 (空白を除く) の文字が = のものは除く
+#   (a[href^="https://"] や、追跡対象の url("data:image/svg+xml,…xmlns='http://www.w3.org/2000/svg'…") の属性選択子・属性値: リソースを読み込む CSS 構文に = の直後の文字列は無い)。
+#   既知の過検出: コメント・content・@namespace・local() の中の "https://…" も違反になる。
 #   違反が見つかったらそのファイルのパスを標準出力へ出す。
 #   探索は 0 の scan_set (上記)。公式ルートの下にディレクトリへのリンクは無い (0 の symlink_check) ので、find が循環で失敗することはない。
 #   @import の対象は .css で終わること (? / # 以降は許容)。対象は引用符付きの文字列、または url( / src( の中身
 #   (引用符付きでもよい)。取り出し (CSS_IMPORT_ANY。閉じていない場合は行末まで) と、.css で終わる形 (CSS_IMPORT_CSS)。
 #   remote と data: の対象は上の検査が先に違反にする。
 CSS_GAP='([[:space:]]|/\*[^*]*\*+([^/*][^*]*\*+)*/)*'
-CSS_URLFN="(url|src)\([[:space:]]*[\"']?[[:space:]]*"
-CSS_IMPORT="@import$CSS_GAP([\"'][[:space:]]*|$CSS_URLFN)"
-CSS_IMGSET="(image-set|image|cross-fade)\([^;{}]*[\"'][[:space:]]*"
+CSS_URLFN="(url|src)\([[:space:]]*([\"']$HWC)?"
+CSS_IMPORT="@import$CSS_GAP([\"']$HWC|$CSS_URLFN)"
+CSS_IMGSET="(image-set|image|cross-fade)\([^;{}]*[\"']$HWC"
 CSS_CTX="($CSS_URLFN|$CSS_IMPORT|$CSS_IMGSET)"
+CSS_STR="(^|[^=[:space:]])[[:space:]]*[\"']$HWC$H_URL_RP"
+CSS_STR_FILE=""
 CSS_IMP_TGT_D="\"[^\"?#]*[.]css([?#][^\"]*)?[[:space:]]*\""
 CSS_IMP_TGT_S="'[^'?#]*[.]css([?#][^']*)?[[:space:]]*'"
 CSS_IMP_TGT_U="[^[:space:]\"'()?#]*[.]css([?#][^[:space:])]*)?"
@@ -844,6 +892,11 @@ for f in $CSS_FILES; do
     echo "$f"
     fail "non-.css @import found in CSS"
   fi
+
+  # 文字列の remote URL (上の全ての検査より後。最初のファイルだけを覚え、失敗は 6c の後で報告する)。
+  if [ -z "$CSS_STR_FILE" ] && gr "CSS (正規化後) の文字列の remote URL" -Ei "$CSS_STR" "$CSS_FLAT" > /dev/null; then
+    CSS_STR_FILE="$f"
+  fi
 done
 
 # 6c. CSS のテンプレート構文。Jekyll は front matter で始まる任意のファイルに Liquid を走らせ、他の生成ツールも設定で CSS をテンプレートとして展開できる。
@@ -858,11 +911,18 @@ if gr "server-side template 構文 (CSS の {{ / {% / {#)" -alE '\{[{%#]' $CSS_F
   fail "server-side template tag found in CSS"
 fi
 
+# 6d. 文字列の remote URL (6b のループで見つけた最初のファイル。上の既存の検査と 6c が先に失敗するので、既存の内容のメッセージは変わらない)。パスは上と同じく先に標準出力へ出す。
+if [ -n "$CSS_STR_FILE" ]; then
+  echo "$CSS_STR_FILE"
+  fail "remote URL string found in CSS"
+fi
+
 # 7a. 拡張子に依らない内容判定 (HTML として解釈されるファイルの検出) の部品。
 #   ブラウザや Content-Type を付けないサーバは、拡張子が何であれ先頭が markup のファイルを HTML として解釈する
 #   (docs/x.txt、拡張子なしの examples/page、x.php …)。拡張子で HTML / CSS / XML と判るファイルと markdown
 #   (md markdown。7b が別に扱う: コードを除いたコピーを HTML として検査する) を除く全てのファイルの
-#   先頭 1024 バイトを見て分類する。
+#   先頭の SNIFF_BYTES バイトを見て分類する。ブラウザの MIME sniffing (WHATWG) は resource header として最大 1445 バイトを読み、その中で先頭の空白 (09 0A 0C 0D 20) を読み飛ばしてから
+#   markup かを判定する。先頭 1024 バイトだけでは、空白を 1024 個以上並べてから script 要素を置いたファイルを見逃すので、1445 を超える 2048 にする (値は SNIFF_BYTES の 1 か所)。
 #   - NUL バイトと BOM のバイト (EF BB BF / FF FE / FE FF を成す 0xEF 0xBB 0xBF 0xFF 0xFE) を tr で除き
 #     (UTF-16 のページは NUL が挟まる。nul_check が後でそのファイルを拒否する。UTF-8 では 0xFF 0xFE は現れず、
 #     0xEF 0xBB 0xBF が連なるのは BOM か U+FEFF だけ)、先頭の空白 (空白 TAB CR LF FF) を awk で読み飛ばす。
@@ -878,11 +938,13 @@ SNIFF_AWK='
 { s = s $0 "\n" }
 END {
   k = "other"
-  while (s != "") {
-    c = substr(s, 1, 1)
-    if (c == " " || c == "\t" || c == "\r" || c == "\n" || c == "\f") s = substr(s, 2)
+  i = 1; n = length(s)
+  while (i <= n) {
+    c = substr(s, i, 1)
+    if (c == " " || c == "\t" || c == "\r" || c == "\n" || c == "\f") i++
     else break
   }
+  s = substr(s, i)
   if (substr(s, 1, 1) == "<") {
     c = substr(s, 2, 1)
     if (c == "?") k = "xml"
@@ -891,6 +953,7 @@ END {
   print k
 }
 '
+SNIFF_BYTES=2048
 SNIFF_HEAD="$TMPDIR_CHECK/sniff-head.bin"
 SNIFF_NONUL="$TMPDIR_CHECK/sniff-nonul.bin"
 SNIFF_OUT="$TMPDIR_CHECK/sniff-kind.txt"
@@ -903,7 +966,7 @@ SNIFF_KIND=""
 # sniff_kind <ファイル>: 先頭を分類し、SNIFF_KIND へ html / xml / other を入れる。
 sniff_kind() {
   _sk_st=0
-  dd if="$1" of="$SNIFF_HEAD" bs=1024 count=1 2> "$TMPDIR_CHECK/tool.err" || _sk_st=$?
+  dd if="$1" of="$SNIFF_HEAD" bs="$SNIFF_BYTES" count=1 2> "$TMPDIR_CHECK/tool.err" || _sk_st=$?
   if [ "$_sk_st" -ne 0 ]; then
     tool_error "markup 判定 (先頭の読み取り)" dd "$_sk_st" "$TMPDIR_CHECK/tool.err"
   fi
@@ -918,13 +981,24 @@ sniff_kind() {
   IFS= read -r SNIFF_KIND < "$SNIFF_OUT"
 }
 
-# sniff_selftest <期待> <printf の書式>: 固定の入力 (BOM・NUL・空白・< の形) を分類して期待と比べる。
-sniff_selftest() {
-  printf "$2" > "$TMPDIR_CHECK/sniff-in.bin"
+# sniff_expect <期待>: $TMPDIR_CHECK/sniff-in.bin を分類して期待と比べる。
+sniff_expect() {
   sniff_kind "$TMPDIR_CHECK/sniff-in.bin"
   if [ "$SNIFF_KIND" != "$1" ]; then
     fail "内部エラー: markup 判定の自己テストが期待と一致しません (この環境の awk では先頭の判定を正しく扱えず、検査を行えません)"
   fi
+}
+
+# sniff_selftest <期待> <printf の書式>: 固定の入力 (BOM・NUL・空白・< の形) を分類して期待と比べる。
+sniff_selftest() {
+  printf "$2" > "$TMPDIR_CHECK/sniff-in.bin"
+  sniff_expect "$1"
+}
+
+# sniff_selftest_pad <期待> <先頭の空白> <続き>: 長い空白の後ろに続きを置いた入力 (読み取りの幅と、長い入力でも空白を読み飛ばせること) を分類して期待と比べる。
+sniff_selftest_pad() {
+  printf '%s%s' "$2" "$3" > "$TMPDIR_CHECK/sniff-in.bin"
+  sniff_expect "$1"
 }
 sniff_selftest html '\357\273\277\n \t<!doctype html>'
 sniff_selftest html '<p>x'
@@ -937,6 +1011,23 @@ sniff_selftest other '<3 love'
 sniff_selftest other 'plain <script>'
 sniff_selftest other '\211PNG\r\n\032\n\000\000'
 sniff_selftest other ''
+sniff_selftest html '\t\n\f\r <p>'
+sniff_selftest html ' \t\r\n\f\t\n\r\f <p>'
+# 読み取りの幅 (SNIFF_BYTES) ちょうど: < と英字が両方 SNIFF_BYTES バイトの中に入れば html。< が最後の 1 バイトで英字が幅の外なら other。
+SNIFF_SP=""
+while [ "${#SNIFF_SP}" -lt "$SNIFF_BYTES" ]; do
+  SNIFF_SP="$SNIFF_SP "
+done
+sniff_selftest_pad html "${SNIFF_SP#??}" '<p>'
+sniff_selftest_pad other "${SNIFF_SP#?}" '<p>'
+sniff_selftest_pad other "$SNIFF_SP" '<p>'
+# 5 種類の空白 (空白 TAB LF CR FF) が混ざった、従来の幅 (1024) を超える空白。
+SNIFF_MIX=""
+while [ "${#SNIFF_MIX}" -lt 1100 ]; do
+  SNIFF_MIX="$SNIFF_MIX $TB$NL$(printf '\r')$FF"
+done
+sniff_selftest_pad html "$SNIFF_MIX" '<p>'
+sniff_selftest_pad xml "$SNIFF_MIX" '<?php'
 
 # sniff_classify: 0 の sniff_list が作った $SNIFF_LIST の各ファイルを分類し、html を $SNIFF_HTML、xml を $SNIFF_XML へ書く
 # (呼び出しごとに上書き。パスは scan_set と同じ ./ なしの形)。
@@ -978,6 +1069,8 @@ sniff_classify() {
 #     <img src="…"> として出力の末尾に追加する (バックスラッシュを除いたものも)。全ての ]( と ]: の後ろの語がバックスラッシュを含むなら
 #     <a href="…"> (バックスラッシュを除いたもの) も追加する (CommonMark は destination のバックスラッシュを外すので、javascript\: が
 #     javascript: の href になる)。既存の resource 属性と javascript: の検査がそれを判定する。語は後ろが空なら次の行 (行頭の > の後ろ) から取る。
+#     山括弧で始まる destination (< の直後が空白・制御文字でもよい) は、語ではなく < から最初の > までの全体 (> が無ければ行末まで。空白・制御文字を含む) を合成する:
+#     先頭の空白と制御文字は URL パーサが取り除くので、< https://… > の中身はブラウザの前で remote の src になりうる (renderer により違うので迷えば合成する)。判定は既存の URL の先頭形のパターンが行う。
 #   awk は LC_ALL=C。BSD awk / gawk / mawk のどれでも同じ結果になる機能だけで書く (interval 式・gensub・strtonum は使わない)。
 MD_AWK='
 BEGIN {
@@ -1122,15 +1215,22 @@ function hline(s,   i, p, d, r) {
   }
   return 0
 }
-function gethead(n, rest,   s, m, i) {
+function gethead(n, rest,   s, m, i, ang) {
   s = rest; sub(/^[ \t\r]+/, "", s)
+  ang = 0
   if (s == "" || s == "<") {
+    ang = (s == "<")
     m = n + 1
     while (m <= NR && fenceln[m]) m++
     if (m > NR || ob[m]) return ""
     s = out[m]; sub(/^[ \t\r>]+/, "", s)
   }
-  if (substr(s, 1, 1) == "<") s = substr(s, 2)
+  if (substr(s, 1, 1) == "<") { s = substr(s, 2); ang = 1 }
+  if (ang) {
+    i = index(s, ">")
+    if (i == 0) i = length(s) + 1
+    return substr(s, 1, i - 1)
+  }
   i = 1
   while (i <= length(s) && index(" \t\r)>", substr(s, i, 1)) == 0) i++
   return substr(s, 1, i - 1)
@@ -1276,6 +1376,19 @@ printf '%s\n' \
   '![x](https://e.example/a.png)____' '' '![z](https\://e.example/d.png)' '' '![r]' '' '[r]:' '__<https://e.example/b.png>' \
   '' '[l](https://e.example/c)' '<img_src="https://e.example/a.png">' '<img_src="https\://e.example/d.png">' '<img_src="https://e.example/d.png">' '<img_src="https://e.example/b.png">' '<a_href="https://e.example/d.png">' > "$MD_SAMPLE_RAW"
 md_selftest "markdown の画像と参照定義" ""
+printf '%s\n' \
+  '![a](< https://e.example/a.png>)' '' '![b](< a b> "t")' '' '![c](' '< https://e.example/c.png>)' '' '[r]: < https://e.example/d.png>' '' '![d][r]' '' \
+  '![e](< https://e.example/e.png' '>)' '' '![g](< a https://e.example/g.png>)' > "$MD_SAMPLE_IN"
+printf '%s\n' \
+  '![a](<_https://e.example/a.png>)' '' '![b](<_a_b>_"t")' '' '![c](' '<_https://e.example/c.png>)' '' '[r]:_<_https://e.example/d.png>' '' '![d][r]' '' \
+  '![e](<_https://e.example/e.png' '>)' '' '![g](<_a_https://e.example/g.png>)' \
+  '<img_src="_https://e.example/a.png">' '<img_src="_a_b">' '<img_src="_https://e.example/c.png">' '<img_src="_https://e.example/e.png">' '<img_src="_a_https://e.example/g.png">' \
+  '<img_src="_https://e.example/d.png">' > "$MD_SAMPLE_RAW"
+md_selftest "山括弧の destination (先頭の空白・次の行・閉じの > が次の行・空白を含む中身・参照定義)" ""
+MD_C1="$(printf '\001')"
+printf '%s\n' "![f](<$MD_C1 https://e.example/f.png> \"t\")" > "$MD_SAMPLE_IN"
+printf '%s\n' "![f](<${MD_C1}_https://e.example/f.png>_\"t\")" "<img_src=\"${MD_C1}_https://e.example/f.png\">" > "$MD_SAMPLE_RAW"
+md_selftest "山括弧の destination (先頭が制御文字と空白)" ""
 printf '%s\n' \
   '[x](javascript\:a(1))' '' '[x]: java&#115;cript\:b' '' '[y](a\-b.html)' '' '> [z](' '> javascript\:c)' > "$MD_SAMPLE_IN"
 printf '%s\n' \
@@ -1509,17 +1622,17 @@ H_ATTR="$H_ANAME($HS+|$HW=$HW$H_QVAL$HS*|$HW=$HW$H_UVAL[[:space:]]+)"
 # 値の途中に現れる http(s):// や // (クエリ文字列・data: URI) は URL の先頭ではないので対象外。
 res_any_re() {
   _u="$1"
-  _first="[\"']?$HW$_u"
-  _cand_d="\"[^\"]*(,[[:space:]]+|[[:space:]][^[:space:],\"]*,)$HW$_u"
-  _cand_s="'[^']*(,[[:space:]]+|[[:space:]][^[:space:],']*,)$HW$_u"
-  _ping_d="\"[^\"]*[[:space:]]$_u"
-  _ping_s="'[^']*[[:space:]]$_u"
-  _arc_d="\"[^\"]*[[:space:],]$HW$_u"
-  _arc_s="'[^']*[[:space:],]$HW$_u"
-  _arc_u="(,|[^[:space:]>\"'][^[:space:]>]*,)$_u"
-  _val_d="\"[^\"]*;$HW$_u"
-  _val_s="'[^']*;$HW$_u"
-  _val_u="(;|[^[:space:]>\"'][^[:space:]>]*;)$_u"
+  _first="[\"']?$HWC$_u"
+  _cand_d="\"[^\"]*(,[[:space:]]+|[[:space:]][^[:space:],\"]*,)$HWC$_u"
+  _cand_s="'[^']*(,[[:space:]]+|[[:space:]][^[:space:],']*,)$HWC$_u"
+  _ping_d="\"[^\"]*[[:space:]]$HC$_u"
+  _ping_s="'[^']*[[:space:]]$HC$_u"
+  _arc_d="\"[^\"]*[[:space:],]$HWC$_u"
+  _arc_s="'[^']*[[:space:],]$HWC$_u"
+  _arc_u="(,|[^[:space:]>\"'][^[:space:]>]*,)$HC$_u"
+  _val_d="\"[^\"]*;$HWC$_u"
+  _val_s="'[^']*;$HWC$_u"
+  _val_u="(;|[^[:space:]>\"'][^[:space:]>]*;)$HC$_u"
   printf '%s' "<[a-z][^[:space:]/>]*$HS+($H_ATTR)*((src|data|poster|action|formaction|background|codebase|classid|manifest|lowsrc|dynsrc|to|from|by)$HW=$HW$_first|(srcset|imagesrcset)$HW=$HW($_first|$_cand_d|$_cand_s)|(ping|attributionsrc)$HW=$HW($_first|$_ping_d|$_ping_s)|archive$HW=$HW($_first|$_arc_d|$_arc_s|$_arc_u)|values$HW=$HW($_first|$_val_d|$_val_s|$_val_u))"
 }
 
@@ -1529,7 +1642,7 @@ res_any_re() {
 # grep -v で除外する (パイプにせず、2 段とも終了状態を個別に見る)。
 # (href を含む正規表現は ping 等の他属性を持たないため、a の別属性が除外に巻き込まれない)
 res_nav_re() {
-  printf '%s' "<[a-z][^[:space:]/>]*$HS+($H_ATTR)*(href|xlink:href)$HW=$HW[\"']?$HW$1"
+  printf '%s' "<[a-z][^[:space:]/>]*$HS+($H_ATTR)*(href|xlink:href)$HW=$HW[\"']?$HWC$1"
 }
 H_NAV_OK='^<(a|area)([[:space:]/]|$)'
 
@@ -1545,14 +1658,17 @@ nav_remote() {
 #   (image-set|image|cross-fade)( + ; { } 以外の任意の文字 + 引用符 + 任意の空白 + URL の先頭形
 # があれば違反。url(#id) や url(../x.svg#f) は URL の先頭形ではないので通る。
 # 文字列の引用符は属性自身の区切りとは別の種類 (style="…image-set('https://…' 1x)")。引用符なし値では
-# どちらでもよい。属性 walker を通るため、本文中の image-set("https://…") は対象外。
+# どちらでもよい。引用符には文字参照 (H_QR。&quot; &apos; 等) も使える: ブラウザは属性値をデコードしてから CSS として読むので、
+# style="…image-set(&quot;https://…&quot; 1x)" は属性自身の区切りと同じ種類でも文字列になる。関数の引数の途中にも参照の ; が現れる
+# (image-set(url(&quot;a.png&quot;) 1x, &quot;//…&quot;)) ので、; { } を除く部分では参照を 1 つの塊として許す。
+# 属性 walker を通るため、本文中の image-set("https://…") は対象外。
 # title="url(https://…)" や data-bg="url(//…)" のような属性も違反になる (意図した過検出)。
 # 関数名を列挙するのは CSS 側と同じ理由 (属性セレクタの文字列を持つ関数型擬似クラスを誤検出しない)。
 res_url_re() {
-  _uf="(url|src)\([[:space:]]*[\"']?$HW$1"
-  _isd="(image-set|image|cross-fade)\([^;{}\"]*'$HW$1"
-  _iss="(image-set|image|cross-fade)\([^;{}']*\"$HW$1"
-  _isu="(image-set|image|cross-fade)\([^;{}[:space:]>]*[\"']$HW$1"
+  _uf="(url|src)\([[:space:]]*$H_Q?$HWC$1"
+  _isd="(image-set|image|cross-fade)\(([^;{}\"]|$H_QR)*('|$H_QR)$HWC$1"
+  _iss="(image-set|image|cross-fade)\(([^;{}']|$H_QR)*(\"|$H_QR)$HWC$1"
+  _isu="(image-set|image|cross-fade)\(([^;{}[:space:]>]|$H_QR)*$H_Q$HWC$1"
   printf '%s' "<[a-z][^[:space:]/>]*$HS+($H_ATTR)*$H_ANAME$HW=$HW(\"[^\"]*($_uf|$_isd)|'[^']*($_uf|$_iss)|([^[:space:]>\"'][^[:space:]>]*)?($_uf|$_isu))"
 }
 
@@ -1579,7 +1695,7 @@ fi
 #   H_META_REF_A: http-equiv が content より前。H_META_REF_B: content が前で、値を最後まで読み飛ばして
 #   から walker で http-equiv へ進む (値が引用符あり / 引用符なしかで終わり方が違うので 3 通り)。
 H_META="<meta$HS+($H_ATTR)*content$HW=$HW"
-H_REFV="[0-9.]+[[:space:];,]+(url$HW=$HW)?[\"']?$HW$H_URL_RP"
+H_REFV="[0-9.]+[[:space:];,]+(url$HW=$HW)?$H_Q?$HWC$H_URL_RP"
 H_HEQ_A="http-equiv$HW=$HW(\"refresh\"|'refresh'|refresh[[:space:]])$HS*"
 H_HEQ_B="http-equiv$HW=$HW(\"refresh\"|'refresh'|refresh([[:space:]>]|\$))"
 H_META_REF_A="<meta$HS+($H_ATTR)*$H_HEQ_A($H_ATTR)*content$HW=$HW[\"']?$HW$H_REFV"
@@ -1593,11 +1709,11 @@ fi
 # inline style 内の url(https://...) / url(//...)
 # 値は引用符あり (閉じ引用符まで) でも引用符なし (空白か > まで) でもよい。
 # CSS として解釈される文脈なので、CSS エスケープを解釈したコピーも読む (url(\68ttps://…))。
-if gr "inline style の remote url()" -Ei 'style[[:space:]]*=[[:space:]]*(["'"'"'][^"'"'"']*|[^[:space:]>]*)url\([[:space:]]*["'"'"']?'"$H_FULL_R" "$HTML_FLAT" "$HTML_FLAT_CSS" > /dev/null; then
+if gr "inline style の remote url()" -Ei 'style[[:space:]]*=[[:space:]]*(["'"'"'][^"'"'"']*|[^[:space:]>]*)url\([[:space:]]*'"$H_Q?$HC$H_FULL_R" "$HTML_FLAT" "$HTML_FLAT_CSS" > /dev/null; then
   fail "remote url() found in inline style of official examples"
 fi
 
-if gr "inline style の protocol-relative url()" -Ei 'style[[:space:]]*=[[:space:]]*(["'"'"'][^"'"'"']*|[^[:space:]>]*)url\([[:space:]]*["'"'"']?'"$H_FULL_P" "$HTML_FLAT" "$HTML_FLAT_CSS" > /dev/null; then
+if gr "inline style の protocol-relative url()" -Ei 'style[[:space:]]*=[[:space:]]*(["'"'"'][^"'"'"']*|[^[:space:]>]*)url\([[:space:]]*'"$H_Q?$HC$H_FULL_P" "$HTML_FLAT" "$HTML_FLAT_CSS" > /dev/null; then
   fail "protocol-relative url() found in inline style of official examples"
 fi
 
@@ -1610,6 +1726,17 @@ fi
 
 if gr "属性の protocol-relative url()" -Ei "$(res_url_re "$H_URL_P")" "$HTML_FLAT" "$HTML_FLAT_CSS" > /dev/null; then
   fail "protocol-relative url() found in attribute of official examples"
+fi
+
+# inline style の値の中の、remote で始まる文字列 (url( / image-set( の外でも: --u:'https://…' に image-set(var(--u) 1x) が続くと画像を読み込む)。
+# style 属性だけが対象 (他の属性の title="'https://example.com'" は通る)。文字列の引用符 = 属性が使っていない種類のリテラル、または文字参照 (H_QR)。
+# 引用符の後ろは任意の空白 + remote の先頭形 (H_URL_RP)。引用符の直前 (空白を除く) の文字が = のものは除く (CSS 側の文字列の検査と同じ規則)。
+# 属性の値は 3 通り: "…" (最初の文字列の前に、末尾が = でも空白でもない文字で終わる部分があるか、何もない)、'…' (同様)、引用符なし (空白・> を含められないので、
+# 引用符の直前が = でないことは直前の 1 文字を見るだけ)。CSS エスケープを解釈したコピーも読む ('\68ttps://…' は CSS の文字列で https://… になる)。
+# 過検出: style="content:'https://example.com'" のような、読み込みに使われない文字列も違反になる。
+H_STYLE_STR="(\"([^\"]*[^\"=[:space:]])?$HW('|$H_QR)|'([^']*[^'=[:space:]])?$HW(\"|$H_QR)|([^[:space:]>\"'=]|[^[:space:]>\"'][^[:space:]>]*[^[:space:]>=])$H_Q)"
+if gr "inline style の文字列の remote URL" -Ei "<[a-z][^[:space:]/>]*$HS+($H_ATTR)*style$HW=$HW$H_STYLE_STR$HWC$H_URL_RP" "$HTML_FLAT" "$HTML_FLAT_CSS" > /dev/null; then
+  fail "remote URL string found in inline style of official examples"
 fi
 
 if gr "<script" -Ei '<script' "$HTML_FLAT" > /dev/null; then
@@ -1655,7 +1782,7 @@ if gr "srcdoc" -Ei "<[a-z][^[:space:]/>]*$HS+($H_ATTR)*srcdoc([[:space:]/>=]|\$)
   fail "srcdoc attribute found in official examples"
 fi
 
-if gr "data: URL の文書" -Ei "<(iframe|frame|object|embed)$HS+($H_ATTR)*(src|data)$HW=$HW[\"']?$HW$H_DATA" "$HTML_FLAT" > /dev/null; then
+if gr "data: URL の文書" -Ei "<(iframe|frame|object|embed)$HS+($H_ATTR)*(src|data)$HW=$HW[\"']?$HWC$H_DATA" "$HTML_FLAT" > /dev/null; then
   fail "data: URL document found in official examples"
 fi
 
@@ -1666,8 +1793,8 @@ fi
 H_REL_Q="(\"([^\"]*[[:space:]])?stylesheet([[:space:]][^\"]*)?\"|'([^']*[[:space:]])?stylesheet([[:space:]][^']*)?')"
 H_LINK_REL_A="rel$HW=$HW($H_REL_Q$HS*|stylesheet[[:space:]]+)"
 H_LINK_REL_B="rel$HW=$HW($H_REL_Q|stylesheet([[:space:]>]|\$))"
-H_LINK_HREF_A="href$HW=$HW[\"']?$HW$H_DATA"
-H_LINK_HREF_B="href$HW=$HW(\"$HW$H_DATA[^\"]*\"$HS*|'$HW$H_DATA[^']*'$HS*|$H_DATA[^[:space:]>]*[[:space:]]+)"
+H_LINK_HREF_A="href$HW=$HW[\"']?$HWC$H_DATA"
+H_LINK_HREF_B="href$HW=$HW(\"$HWC$H_DATA[^\"]*\"$HS*|'$HWC$H_DATA[^']*'$HS*|$H_DATA[^[:space:]>]*[[:space:]]+)"
 if gr "data: URL の stylesheet (rel が先)" -Ei "<link$HS+($H_ATTR)*$H_LINK_REL_A($H_ATTR)*$H_LINK_HREF_A" "$HTML_FLAT" > /dev/null \
   || gr "data: URL の stylesheet (href が先)" -Ei "<link$HS+($H_ATTR)*$H_LINK_HREF_B($H_ATTR)*$H_LINK_REL_B" "$HTML_FLAT" > /dev/null; then
   fail "data: URL stylesheet found in official examples"
