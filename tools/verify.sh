@@ -1494,26 +1494,153 @@ printf '\357\273\277# t\n\n`x`\n' > "$MD_SAMPLE_RAW"
 md_selftest "BOM は dead (行頭の BOM を壊さない)" ""
 
 # 7b'. markdown の属性リスト構文の検査 (下の 8b'' の (続き 3) が使う) の部品。kramdown・Python-Markdown (attr_list)・markdown-it-attrs・Pandoc は { } の中の key=value を
-#   要素の属性にし、Pandoc はコードの直後の {=html} (raw 属性) をそのまま HTML にする。renderer ごとにコードの扱いも違うので、コードの除去はせず、生の行を見る。
-#   1 つの awk プログラム (MD_ATTR_AWK) が次の 3 つのどれかに当たる最小の行番号を出す (無ければ何も出さない)。違反の行は、既存の規則と同じく 1 件だけ報告する。
+#   要素の属性にし、Pandoc はコードの直後の {=html} (raw 属性) をそのまま HTML にする。MultiMarkdown 6 と Pandoc (mmd_link_attributes。-f markdown_mmd に入っている) は波括弧を使わず、
+#   参照定義とインラインのリンク先の後ろの key=value を属性にする。renderer ごとにコードの扱いも違うので、コードの除去はせず、生の行を見る。
+#   1 つの awk プログラム (MD_ATTR_AWK) が次の規則のどれかに当たる最小の行番号を出す (無ければ何も出さない)。違反の行は、既存の規則と同じく 1 件だけ報告する。
 #   (i)   { の直後が : (kramdown の IAL・ALD・拡張は全て { : で始まる)
 #   (iii) 1 行の中で、{ の後ろに } 以外のバイトが続き、= が来て、} 以外のバイトが続き、} が来る (値の中の { では止まらない: { onclick=x//{ })
 #   (M)   { の後ろに、{ } " ' ` ( [ ; < のどれでもないバイトだけが続いて = が来る。改行はまたいでよいが、空行 (空白・TAB・CR だけの行) はまたがない。違反の行は { のある行。
 #         Pandoc の属性は { と最初の = の間に識別子・#id・.class・- と空白 (改行は 1 つずつ) しか置けず、(M) はその必要条件を広げた (過大側の) 規則で、閉じの } を要らない
 #         ({onclick=x を次の行の } で閉じる形も拾う)。{= (Pandoc の raw 属性) も含む。
+#   (R)   波括弧のない属性。識別子 = 先頭が ASCII の英字・_・0x80 以上のバイト、続きがそれに ASCII の数字・- : . を足したもの。識別子の直後の = までで当たり (値は見ない)。
+#         (R) は renderer の字句解析を真似ない。真似た規則は「renderer より早く読むのをやめる」方向に外れてきたので、曖昧な所は両方の読み方を調べ、読むのをやめる条件を最小にしてある。
+#         MultiMarkdown 6 と Pandoc の HTML 出力に対する差分 fuzz (入力の目印の属性が出力の開始タグに現れるなら、この awk が必ず当たる) で確かめ、反例から入れた細部には下で理由を書いた。
+#         (Ra) 参照定義: 行頭の UTF-8 BOM (3 バイト。renderer は先頭の BOM を捨てる)・空白・TAB・> ・箇条書きや番号の印の並び (Pandoc は list item・定義リスト・脚注の本体の中でも定義を読む: - + * : ~ # @ ( ) . 、
+#              英数字の後ろの . か ) 、[^…]: を並べてよい) の後ろに [ ラベル ]: が来る行 (ラベルは ^ で始まらない = 脚注は除く。ラベルの中の ] は直前が \ のときか、対になる [ があるときだけ許す。Pandoc は入れ子の [ ] のラベルを読む)。
+#              ラベルの後ろの行の残り全体を調べ、destination を読み飛ばさない (Pandoc は最初の語が 名前=値 ならそれを属性にし、destination を空にする。MultiMarkdown は (t)名前=… の (t) を title と読む)。
+#              行頭か、空白・> ・" ・' ・) の直後に識別子 = があれば当たり ("t"onerror=…、(t)onerror=…、<x>onerror=… を MultiMarkdown が読む)。
+#              次の行から次の空行か次の参照定義の行 (その行は単独で調べる) の手前までの継続行 (Pandoc は属性を次の行にも書ける) も同じ。
+#              prefix に箇条書き・引用・定義リスト・脚注の印がある定義は、空行のあとの字下げした行も続きとして読む (list item の中)。ラベルの後ろが空の定義は、空行を越えて次の非空行まで読む (Pandoc は空の destination のあとの属性を次の段落に書ける)。
+#              違反の行は当たった行。
+#         (Rb) インラインのリンク先 (MultiMarkdown は ![i](x.png "t" onerror=…) の属性を読み、次の行にまたがってもよい): ]( の後ろを語ごとに読み、状態を 2 つ持つ (曖昧な所で 2 通りの読みを並べるため)。
+#              destination は対になる ( ) と \( \) を含められる語、または < … > (MultiMarkdown は < の後ろか < … > の中に空白があると < を含む語を destination と読み、空の <> も語に含めるので、< … > と普通の語の 2 通りを調べる)。
+#              destination が行末で終わっていて次の行の最初の語が 識別子 = なら当たり (MultiMarkdown は行末の ]( のあとの属性を読む)。
+#              destination の中の " ' は、title の始まりと destination の一部の 2 通りで読む (MultiMarkdown は src に引用符をそのまま出すので "名前=… は属性になる。\ は捨てる)。
+#              その後ろは ) (\) は閉じない) まで、" … " ' … ' ( … ) を同じ行の中で title として飛ばし (閉じない引用符・括弧は普通の文字)、その他の語は識別子 = で始まれば当たり。
+#              title・< … > の中身も、先頭と、空白・> ・" ・' ・) の直後に識別子 = があれば当たり (MultiMarkdown は title・src の引用符を出力で閉じないので、中から属性が出る)。title の数は数えない。
+#              属性でない語に出会うとそこで終わる (MultiMarkdown と Pandoc は属性でない語の後ろの属性を読まない。差分 fuzz で確認済み。外すと ]( で始まる文章が段落の終わりまで読まれて、この文書自身が過検出になる)。
+#              空行で打ち切る。違反の行は当たった行。
 #   (M) の状態は 1 つだけで足りる: 次の { は前の走査の停止バイトなので、走査は同時に 2 つ走らない。最小の行が確定したら (走査中の { が無いか、その行が最小より後なら) 読むのをやめる。
+#   (R) の継続行・インラインの走査が持つ hit は常に今の行以降で、確定した最小の行より前にはならないので、この条件には入れない。
+#   識別子は否定の括弧式 (ASCII の非識別子バイト以外) で書く: 0x80 以上のバイトを範囲で書くと awk ごとに扱いが違うため。
+#   語ごとに読む (Rb) では、行頭に固定した match で失敗しうるものを使わない: BSD awk は失敗した固定 match でも行の残りを全部走査し、長い行で 2 乗の時間になる。必ず成功する match (識別子の長さ) と substr で調べる。
 #   awk は LC_ALL=C。BSD awk / gawk / mawk のどれでも同じ結果になる機能だけで書く (interval 式なし。長い行でも文字ごとには回らず、index と match で先へ飛ぶ)。
 #   md_attr_run は md_strip_run と同じ形 (awk の失敗は内部エラー)。ファイルは標準入力から渡す (awk は a=b.md のようなオペランドを変数代入として読むため)。
 MD_ATTR_AWK='
 BEGIN {
   dq = "\""; sq = sprintf("%c", 39)
   STOP = "[[{}" dq sq "`(;<=]"
-  best = 0; act = 0; actstart = 0
+  NIC = "]\001-\037\177 !" dq "#$%&" sq "()*+,/;<=>?@[\\\\^`{|}~"
+  NIS = "]\001-\037\177 !" dq "#$%&" sq "()*+,/0-9:;<=>?@[\\\\^`{|}~.-"
+  ID = "[^" NIS "][^" NIC "]*="
+  IDRUN = "^[^" NIC "]*"
+  IDS1 = "^[^" NIS "]"
+  RB = "[ \t>" dq sq ")]\\\\*" ID
+  DEST = "^([^ \t()" dq sq "\\\\]|\\\\[()]|\\\\)*"
+  PFX = "^([ \t>*+:~#@().-]|\357\273\277|[0-9A-Za-z]+[.)]|\\[\\^[^]]*\\]:)*\\["
+  WORD = "^([^ \t()" dq sq "\\\\]|\\\\[()]|\\\\)+"
+  best = 0; act = 0; actstart = 0; rd = 0; rdc = 0
+  ia[0] = 0; ia[1] = 0; st[0] = 0; st[1] = 0; fl[0] = 0; fl[1] = 0
 }
 function hit(n) { if (best == 0 || n < best) best = n }
+function idhit(x,   k) {
+  while (substr(x, 1, 1) == "\\") x = substr(x, 2)
+  match(x, IDRUN)
+  k = RLENGTH
+  return k > 0 && substr(x, k + 1, 1) == "=" && match(substr(x, 1, 1), IDS1) > 0
+}
+function rh(x) { return idhit(x) || match(x, RB) > 0 }
+function mach(k, w,   c, q, d, p, r) {
+  while (ia[k] && w != "") {
+    if (k == 1) {
+      d = length(w) * 2 + st[1]
+      if (vis[d] == NR) { ia[1] = 0; break }
+      vis[d] = NR
+    }
+    match(w, /^[ \t]*/)
+    if (RLENGTH > 0) w = substr(w, RLENGTH + 1)
+    if (w != "") {
+      c = substr(w, 1, 1)
+      if (c == ")") { ia[k] = 0; w = substr(w, 2) }
+      else if (st[k] == 0) {
+        if (fl[k] && idhit(w)) hit(NR)
+        fl[k] = 0
+        q = 0
+        if (c == "<") q = index(w, ">")
+        if (q > 0) {
+          if (match(substr(w, 1, q), RB) > 0) hit(NR)
+          if (k == 0 && ia[1] == 0) {
+            r = substr(w, 2)
+            match(r, DEST)
+            r = substr(r, RLENGTH + 1)
+            if (r != substr(w, q + 1)) {
+              ia[1] = 1; st[1] = 1; fl[1] = 0
+              mach(1, r)
+            }
+          }
+          w = substr(w, q + 1)
+        } else {
+          d = 0
+          while (w != "") {
+            match(w, DEST)
+            if (RLENGTH > 0) w = substr(w, RLENGTH + 1)
+            c = substr(w, 1, 1)
+            if (c == "(") { d++; w = substr(w, 2) }
+            else if (c == ")" && d > 0) { d--; w = substr(w, 2) }
+            else if (c == dq || c == sq) {
+              if (k == 0 && ia[1] == 0 && index(substr(w, 2), c) > 0) {
+                ia[1] = 1; st[1] = 1; fl[1] = 0
+                mach(1, w)
+              }
+              w = substr(w, 2)
+              if (idhit(w)) hit(NR)
+            }
+            else break
+          }
+        }
+        st[k] = 1
+      }
+      else {
+        if (idhit(w)) hit(NR)
+        if (c == dq || c == sq) {
+          q = index(substr(w, 2), c)
+          if (idhit(substr(w, 2)) || (q > 0 && match(substr(w, 2, q - 1), RB) > 0)) hit(NR)
+          w = (q > 0) ? substr(w, q + 2) : substr(w, 2)
+        }
+        else if (c == "(") {
+          q = index(w, ")")
+          if (idhit(substr(w, 2)) || (q > 0 && match(substr(w, 2, q - 2), RB) > 0)) hit(NR)
+          w = (q > 0) ? substr(w, q + 1) : substr(w, 2)
+        }
+        else {
+          match(w, WORD)
+          w = substr(w, RLENGTH + 1)
+          ia[k] = 0
+        }
+      }
+    }
+    if (!ia[k] && w != "") {
+      p = index(w, "](")
+      if (p > 0) { w = substr(w, p + 2); ia[k] = 1; st[k] = 0; fl[k] = 0 }
+      else w = ""
+    }
+  }
+}
+function lblok(l,   d, m, c) {
+  d = 0
+  while ((m = match(l, /\[|\]/)) > 0) {
+    c = substr(l, m, 1)
+    if (m == 1 || substr(l, m - 1, 1) != "\\") {
+      if (c == "[") d++
+      else if (--d < 0) return 0
+    }
+    l = substr(l, m + 1)
+  }
+  return d == 0
+}
 {
   s = $0
-  if (s ~ /^[ \t\r]*$/) act = 0
+  if (s ~ /^[ \t\r]*$/) { act = 0; rd = (rd == 3) ? 3 : ((rd > 0 && rdc) ? 2 : 0); ia[0] = 0; ia[1] = 0; st[0] = 0; st[1] = 0 }
   else {
     if (index(s, "{:") > 0) hit(NR)
     t = s
@@ -1544,6 +1671,32 @@ function hit(n) { if (best == 0 || n < best) best = n }
       if (c == "=") { hit(NR); break }
       if (c == "{") u = substr(u, m)
       else u = substr(u, m + 1)
+    }
+    isrd = 0
+    if (match(s, PFX) > 0) {
+      m = RLENGTH
+      r = substr(s, m + 1)
+      p = index(r, "]:")
+      if (p > 0 && substr(r, 1, 1) != "^" && lblok(substr(r, 1, p - 1))) {
+        isrd = 1
+        rdc = match(substr(s, 1, m - 1), /[-+*:~#@()>.0-9A-Za-z]/) > 0
+        r = substr(r, p + 2)
+        if (rh(r)) hit(NR)
+        rd = (r ~ /^[ \t\r]*$/) ? 3 : 1
+      }
+    }
+    if (!isrd && rd > 0) {
+      if (rd == 2 && s !~ /^[ \t]/) rd = 0
+      else {
+        rd = 1
+        if (rh(s)) hit(NR)
+      }
+    }
+    if (ia[1]) { if (st[1] == 0) fl[1] = 1; mach(1, s) }
+    if (ia[0]) { if (st[0] == 0) fl[0] = 1; mach(0, s) }
+    else {
+      p = index(s, "](")
+      if (p > 0) { ia[0] = 1; st[0] = 0; fl[0] = 0; mach(0, substr(s, p + 2)) }
     }
   }
   if (best > 0 && (!act || actstart >= best)) exit
@@ -1617,6 +1770,104 @@ printf '%s\n' '{' 'a {x=1}' > "$MD_ATTR_IN"
 md_attr_selftest "前の走査は次の { で止まる" "2"
 printf '%s\n' 'q{:' '{' 'a=1' > "$MD_ATTR_IN"
 md_attr_selftest "最小の行 ((i) が後の (M) より前)" "1"
+md_attr_case() { # $1 = 名前, $2 = 期待する行番号, 残り = 入力の行
+  _mc_n="$1"; _mc_e="$2"; shift 2
+  printf '%s\n' "$@" > "$MD_ATTR_IN"
+  md_attr_selftest "$_mc_n" "$_mc_e"
+}
+MD_SQ="$(printf '\047')"
+md_attr_case "規則 (Ra) (属性の行)" "3" '![i][r]' '' '[r]: x.png onerror=alert(1)'
+md_attr_case "規則 (Ra) (title の後ろ)" "2" 'a' '[r]: x.png "t" onerror=alert(1)'
+md_attr_case "規則 (Ra) (title が ' ')" "2" 'a' "[r]: x.png ${MD_SQ}t${MD_SQ} a=1"
+md_attr_case "規則 (Ra) (title が ( ))" "2" 'a' '[r]: x.png (t) a=1'
+md_attr_case "規則 (Ra) (区切りが TAB)" "1" "[r]: x.png${TB}onerror=alert(1)"
+md_attr_case "規則 (Ra) (< > の destination の後ろ)" "1" '[r]: <https://example.com/x.png> onerror=alert(1)'
+md_attr_case "規則 (Ra) (< > の直後)" "1" '[r]: <https://example.com/x.png>onerror=alert(1)'
+md_attr_case "規則 (Ra) (title の閉じ引用符の直後)" "2" 'a' '[r]: x.png "t"onerror=alert(1)'
+md_attr_case "規則 (Ra) (title の閉じ括弧の直後)" "2" 'a' '[r]: x.png (t)onerror=alert(1)'
+md_attr_case "規則 (Ra) (属性が 2 つ・大文字)" "1" '[r]: x.png width=1 ONERROR=alert(1)'
+md_attr_case "規則 (Ra) (名前に - : . _)" "1" '[r]: x.png data-a:b.c_d=1'
+md_attr_case "規則 (Ra) (名前が非 ASCII のバイトで始まる)" "1" '[r]: x.png 日本語=1'
+md_attr_case "規則 (Ra) (ラベルに空白)" "1" '[a b]: x.png a=1'
+md_attr_case "規則 (Ra) (ラベルの \])" "1" '[a\]b]: x.png a=1'
+md_attr_case "規則 (Ra) (ラベルが入れ子の [ ])" "1" '[a [b] c]: x.png a=1'
+md_attr_case "規則 (Ra) (ラベルの [ が閉じない)" "" '[a [b]: x.png a=1'
+for _ma_p in '> ' '> > ' '- ' '* ' '+ ' '1. ' '12) ' 'a. ' '(1) ' '#. ' '(@) ' ': ' '~ ' '   ' "$TB" '[^1]: ' '- - '; do
+  md_attr_case "規則 (Ra) (行頭の印 [$_ma_p])" "1" "${_ma_p}[r]: x.png a=1"
+done
+md_attr_case "規則 (Ra) (先頭の UTF-8 BOM)" "1" "$(printf '\357\273\277')[r]: x.png a=1"
+md_attr_case "規則 (Ra) (継続行)" "2" '[r]: x.png' '    onerror=alert(1)'
+md_attr_case "規則 (Ra) (継続行の > の直後)" "3" '> [r]: x.png' '> y' '>onerror=alert(1)'
+md_attr_case "規則 (Ra) (継続行が行頭から)" "2" '[r]: x.png "t"' 'onerror=alert(1)'
+md_attr_case "規則 (Ra) (継続行は何行でも続く)" "4" '[r]: x.png' 'a b' 'c d' 'onload=alert(1)'
+md_attr_case "規則 (Ra) (destination が次の行)" "2" '[r]:' 'x.png onerror=alert(1)'
+md_attr_case "規則 (Ra) (destination が次の行、> と空白の後ろ)" "2" '> [r]:' '> x.png onerror=alert(1)'
+md_attr_case "規則 (Ra) (次の行の最初の語が属性: Pandoc は destination を空にする)" "2" '[r]:' 'onerror=alert(1)'
+md_attr_case "規則 (Ra) (destination が次の行、その後ろの継続行)" "3" '[r]:' 'x.png' 'onerror=alert(1)'
+md_attr_case "規則 (Ra) (destination が空の定義は空行を越えて次の非空行まで読む)" "3" '[r]:' '' 'onerror=alert(1)'
+md_attr_case "規則 (Ra) (継続行は空行で終わる)" "" '[r]: x.png' '' 'a=b'
+md_attr_case "規則 (Ra) (継続行は空白と TAB だけの行で終わる)" "" '[r]: x.png' "$TB $TB" 'a=b'
+md_attr_case "規則 (Ra) (継続行は CR だけの行で終わる)" "" '[r]: x.png' "$MD_CR" 'a=b'
+md_attr_case "規則 (Ra) (次の定義は単独で調べる: destination だけの行は違反でない)" "" '[r]: x.png' '[s]: https://example.com/?q=1' '[t]: x.png "t"'
+md_attr_case "規則 (Ra) (最初の語が 名前=値 なら属性: Pandoc)" "1" '[r]: a=b'
+md_attr_case "規則 (Ra) (最初の語が属性で destination が後ろ)" "1" '[r]: zz=1 x.png'
+md_attr_case "規則 (Ra) (title の (t) の後ろが属性で destination が無い)" "1" '[r]: (t)onerror=alert(1)'
+md_attr_case "規則 (Ra) (引用符の後ろの \ は捨てられる: src に引用符が出る)" "1" '[r]: "\a=1'
+md_attr_case "規則 (Ra) (箇条書きの中の定義は空行のあとの字下げした行も読む)" "3" '- [r]: x.png' '' '  a=1'
+md_attr_case "規則 (Ra) (箇条書きの中の destination が空の定義)" "3" '- [r]:' '' '  onerror=alert(1)'
+md_attr_case "規則 (Ra) (箇条書きの中でも字下げの無い行は読まない)" "" '- [r]: x.png' '' 'a=1'
+md_attr_case "規則 (Ra) (箇条書きの外の定義は空行で終わる)" "" '[r]: x.png' '' '  a=1'
+md_attr_case "規則 (Ra) (次の定義の行の属性)" "2" '[r]: x.png' '[s]: y.png a=1'
+md_attr_case "規則 (Ra) (次の定義の継続行)" "3" '[r]: x.png' '[s]: y.png' 'a=b'
+md_attr_case "規則 (Ra) (脚注は定義でない)" "" '[^1]: a footnote with a=b and c=d' '[^2]: x.png a=1'
+md_attr_case "規則 (Ra) (脚注の本体の中の定義)" "1" '[^1]: [r]: x.png a=1'
+md_attr_case "規則 (Ra) (destination だけ・? # & の中の =)" "" '[r]: https://example.com/?a=b&c=d' '[r]: x.png?v=1' '[r]: page.html#a=b' '[r]: <https://example.com/?a=b>' '[s]: x.png "title"'
+md_attr_case "規則 (Ra) (文中の [x]: y は定義でない)" "" 'text [x]: y a=b' 'See [docs][r] for a=b.' '' '[r]: guide.md'
+md_attr_case "規則 (Ra) (= の前後に空白・識別子が無い・数字や - で始まる名前)" "" '[r]: x.png onerror = alert(1)' '[r]: x.png =1' '[r]: x.png 9a=1' '[r]: x.png -a=1'
+md_attr_case "規則 (Ra) (] の後ろが : でない・ラベルの中の ])" "" '[r] x.png a=1' '[a](b) [c]: d a=1' '[a]b]: x.png a=1'
+md_attr_case "規則 (Rb) (インライン)" "1" '![i](x.png onerror=alert(1))'
+md_attr_case "規則 (Rb) (リンク)" "2" 'a' '[x](y.html onclick=alert(1))'
+md_attr_case "規則 (Rb) (title の後ろ)" "1" '![i](x.png "t" onerror=alert(1))'
+md_attr_case "規則 (Rb) (title が ' ')" "2" 'a' "![i](x.png ${MD_SQ}t${MD_SQ} a=1)"
+md_attr_case "規則 (Rb) (title が ( ))" "2" 'a' '![i](x.png (t) a=1)'
+md_attr_case "規則 (Rb) (title の閉じ引用符の直後)" "2" 'a' '![i](x.png "t"a=1)'
+md_attr_case "規則 (Rb) (title の閉じ括弧の直後)" "2" 'a' '![i](x.png (t)a=1)'
+md_attr_case "規則 (Rb) (title の中の ))" "1" '[x](y "t)" onerror=alert(1))'
+md_attr_case "規則 (Rb) (次の行)" "2" '![i](x.png' 'onerror=alert(1))'
+md_attr_case "規則 (Rb) (次の行、title の後ろ)" "2" '![i](x.png "t"' 'onerror=alert(1))'
+md_attr_case "規則 (Rb) (title は行をまたがない: 閉じない引用符は普通の文字で、語で終わる)" "" '![i](x.png "t' 'u" a=1)'
+md_attr_case "規則 (Rb) (空行で終わる)" "" '![i](x.png' '' 'onerror=alert(1))'
+md_attr_case "規則 (Rb) (閉じた後ろの = は違反でない)" "" '[x](y) a=b' '[x](y "t") a=b' 'c=d' '[x](y (t)) e=f'
+md_attr_case "規則 (Rb) (最初の語は destination)" "" '[x](a=b)' '[x](https://example.com/?a=b&c=d)' '[x](<a=b>)'
+md_attr_case "規則 (Rb) (閉じた後ろの 2 つ目のリンク)" "1" '[x](y) [z](w a=1)'
+md_attr_case "規則 (Rb) (属性でない語の後ろの = は違反でない)" "" '![i](x.png a b onerror=alert(1))' '![i](x.png "t" junk onerror=alert(1))' '![i](x.png width onerror=alert(1))'
+md_attr_case "規則 (Rb) (title は何個あっても読み続ける)" "2" 'a' '![i](x.png "t" "u" onerror=alert(1))'
+md_attr_case "規則 (Rb) (属性でない語の後ろの 2 つ目のリンク)" "1" '[x](y junk) [z](w a=1)'
+md_attr_case "規則 (Rb) (destination に括弧)" "1" '![i](x(1).png onerror=alert(1))'
+md_attr_case "規則 (Rb) (destination が < > で、その直後)" "1" '![i](<https://example.com/x.png>onerror=alert(1))'
+md_attr_case "規則 (Rb) (空の title の後ろ)" "1" '![i](x.png "" onerror=alert(1))'
+md_attr_case "規則 (Rb) (属性が複数・値に空白)" "1" '![i](x.png "t" width="1 2" onerror=alert(1))'
+md_attr_case "規則 (Rb) (属性が次の行・destination の次の行)" "2" '![i](x.png' '  onerror=alert(1))'
+md_attr_case "規則 (Rb) (title の ( が閉じなくても、最初の ) までの中身を調べる)" "1" '![i](x.png (t onerror=alert(1))'
+md_attr_case "規則 (Rb) (destination が行末で、次の行の最初の語が属性)" "2" '![i](' 'onerror=alert(1))'
+md_attr_case "規則 (Rb) (リンクで destination が行末)" "3" 'a' '[x](' 'a=1)'
+md_attr_case "規則 (Rb) (行末の ]( の次の行の destination は属性でない)" "" '![i](' 'x.png)' 'a=1'
+md_attr_case "規則 (Rb) (destination の中の \) は閉じない)" "1" '![i](\) a=1)'
+md_attr_case "規則 (Rb) (destination の後ろの \) は属性でない語で、そこで終わる)" "" '![i](x.png \) a=1)'
+md_attr_case "規則 (Rb) (閉じない < の destination)" "1" '![i](< a=1)'
+md_attr_case "規則 (Rb) (空の <> が語に含まれる)" "1" '[x](<>g a=1)'
+md_attr_case "規則 (Rb) (< > の中に空白があると < だけが destination)" "1" '![i](< ()a=1>)'
+md_attr_case "規則 (Rb) (引用符で始まる destination: src に引用符が出る)" "1" '![i]("a=1)'
+md_attr_case "規則 (Rb) (引用符の中から属性が出る)" "1" '![i]("onerror=alert(1)")'
+md_attr_case "規則 (Rb) (title の中から属性が出る)" "1" '![i](x.png ("a=1))'
+md_attr_case "規則 (Rb) (引用符の直前の \ は捨てられる)" "1" '![i]("\a=1)'
+md_attr_case "規則 (Rb) (destination の中の引用符は title の始まりでも destination の一部でもよい)" "1" "![i](\\\" ${MD_SQ}${MD_SQ}a=1\")"
+md_attr_case "規則 (Rb) (リンクのあとの文章の引用符・括弧・= は違反でない)" "" "[a](b) it${MD_SQ}s \"q\" (x) y=1" "[a](b \"t\") ) (z) w=2 and ${MD_SQ}v=3${MD_SQ}"
+md_attr_case "規則 (Rb) (文中の ]( は属性でない語で終わる)" "" 'a ](x) (y z) b=1' 'c ]( de fg h=1 i'
+md_attr_case "最小の行 (規則 (R) の後ろに (i))" "1" '[r]: x.png a=1' 'q{:'
+md_attr_case "最小の行 (規則 (i) の後ろに (R))" "1" 'q{:' '[r]: x.png a=1'
+md_attr_case "最小の行 ((M) の走査は (R) の行の [ で止まる)" "2" '{' '[r]: x.png a=1' 'b=1'
+md_attr_case "最小の行 ((M) が止まった後ろの (R))" "2" 'x {' '[r]: x.png a=1'
 
 # 7. remote / 実行可能 markup が存在しない (HTML — examples/ skills/ とリポジトリ全体の全 *.html / *.htm / *.shtml)
 #    相対・同一文書の form action ("#", "/login") は許可。
@@ -1928,13 +2179,16 @@ fi
 # 8b''. (続き 3) markdown の属性リスト構文 (部品と自己テストは上の 7b')。kramdown (IAL・ALD・拡張)・Python-Markdown (attr_list。コロンなしの { onclick=x } も)・markdown-it-attrs・
 #    Pandoc (属性と、コードの直後の {=html} という raw 属性) は、{ } の中の key=value を要素の属性にし、raw 属性は内容をそのまま HTML として出力する。
 #    cmark-gfm はそれらを本文のままにするが、renderer は文書ごとに違うので、同じ文書が別の renderer で生きた on 属性・remote の src・style・<script> になる。
+#    MultiMarkdown 6 と Pandoc (mmd_link_attributes) は波括弧を使わず、参照定義とインラインのリンク先の後ろの key=value を属性にする (引用符なしの on 属性・remote の srcset・style)。
 #    既存の検査は引用符付きの on…="…" と javascript: を偶然拾うだけで、引用符なしの値・remote の src・style・raw 属性は拾えない。
 #    コードかどうかも renderer ごとに違う (fenced code を持たない Python-Markdown、GFM でない kramdown) ので、(テンプレート構文と同じく) コードの除去はせず、
-#    markdown の全ての行を生のまま見る。規則は 7b' の (i) (iii) (M)。ファイルごとに awk を 1 回走らせ、一覧の最初のファイルの最小の行番号を 1 件だけ報告する。
-#    表示したいときは、コードの外で &#123; と書く。HTML のファイルは対象外 (HTML の属性は上の検査が見る)。
+#    markdown の全ての行を生のまま見る。規則は 7b' の (i) (iii) (M) (R)。ファイルごとに awk を 1 回走らせ、一覧の最初のファイルの最小の行番号を 1 件だけ報告する。
+#    表示したいときは、コードの外で &#123; と書く ((R) の等号は &#61;)。HTML のファイルは対象外 (HTML の属性は上の検査が見る)。
 #    過大検出 (どれも違反になる。書き直す): (M) の形の { の後ろに = が来る文章 (引用符・括弧・; ・< ・波括弧を挟まない { … = … )、fence の中の波括弧のブロック (波括弧の行の次の行に = のある代入・
-#    シェル関数の本文)、1 行の中の { } に = を含む CSS (alpha(opacity=50))・JSON の文字列・${X:=y}、{ = x }、見出しの {#id} (テンプレートのコメントとして先に失敗する)。
-#    扱わないもの: 波括弧を使わない属性 (MultiMarkdown 風の key=value だけの行) と、上の 4 つの renderer 以外の拡張。
+#    シェル関数の本文)、1 行の中の { } に = を含む CSS (alpha(opacity=50))・JSON の文字列・${X:=y}、{ = x }、見出しの {#id} (テンプレートのコメントとして先に失敗する)、
+#    (R): 参照定義の title の中の「空白 名前=」・定義に見えるだけの行 (ラベルとコロンの後ろの文章に名前=)・定義の次の行 (空行なし) の文章や見出しの名前=・無害な width=40px・
+#    MultiMarkdown が読まない形 (destination が行末で属性が次の行のインライン、次の行の title、閉じない括弧、インデントしたコードの中の定義)。
+#    扱わないもの: 上の 5 つの renderer (kramdown・Python-Markdown・markdown-it-attrs・Pandoc・MultiMarkdown 6) 以外の拡張と、5 つの renderer の上記以外の記法。
 for f in $MD_FILES; do
   md_attr_run "markdown の属性リスト構文" "$f" "$MD_ATTR"
   if [ -s "$MD_ATTR" ]; then
