@@ -20,7 +20,7 @@
 # シグナルによる中断も、メッセージなしで終わらせず内部エラーとして報告する (下の共有ブロック)。
 #
 # ファイル名とシンボリックリンク: src/ と 2 つのディレクトリ (examples/ と references/) の下の全てのエントリ (ファイル・ディレクトリ・リンク。find と同じくリンクは辿らない) の
-# 名前と、全てのシンボリックリンクが通常ファイルに解決できること (ディレクトリへのリンク・リンク切れ・解決できないリンク・特殊ファイルへのリンクは違反) は、
+# 名前と、シンボリックリンクが 1 つも無いこと (リンク先が何であっても違反。リンク先はリポジトリの内容ではなく、ゲートを走らせる環境が決めるため) は、
 # src/ も一覧も読む前に検査する (下記。tools/verify.sh と同じ定義と規則)。名前が合っても通常ファイルでないもの (x.md というディレクトリ・FIFO) は検査対象から外す。
 set -eu
 
@@ -167,35 +167,36 @@ nl_check() {
   fi
 }
 
-# symlink_check <検査名> <ルート...>: ルート (ルート自身も) の下のシンボリックリンクを、リンクを辿らずに全て列挙し (find -type l)、通常ファイルに
-# 解決できないものがあれば fail にする: ディレクトリへのリンク (ループを作れる唯一の方法)・リンク切れ・解決できないリンク (ELOOP)・FIFO 等の特殊ファイルへの
-# リンク。メッセージは 1 つ (unverifiable symlink found: <パス>)。[ -f ] はリンクを辿るが開かないので、FIFO でも止まらない。複数あれば LC_ALL=C sort の
-# 最初の 1 件を報告する (find の列挙順は実装で違う)。通れば、ルートの下にディレクトリへのリンクが無いので、find -L でも辿るのはファイルへのリンクだけである。
+# symlink_check <検査名> <find の引数...>: find の引数 (ルート。ルートの下の一部を除くときは `. \( -path ./.git \) -prune -o` のように式を前に付ける) の下に
+# シンボリックリンクが 1 つでもあれば fail にする。リンク先が何であっても (通常ファイルでも) 違反である: git はリンク先のパスの文字列だけを保存し、リンク先は
+# ゲートを走らせる環境が決める (リポジトリの外のファイル・ディレクトリ、.git の中、リンク切れ、環境ごとに違う /etc/hosts 等) ので、リポジトリの内容として検査できない。
+# 列挙はリンクを辿らない (find -type l -print。ルート自身がリンクでも出る) ので、ループや FIFO でも find は止まらない。複数あれば LC_ALL=C sort の最初の 1 件を報告する
+# (find の列挙順は実装で違う)。メッセージは 1 つ (unverifiable symlink found: <パス>。先頭の ./ は外す)。
 # 報告するパスの名前は検査済みでなければならない: 呼び出す前に、同じルートの全てのエントリの名前を (リンクを辿らずに) 検査すること。
 SYMLINK_LIST="$TMPDIR_CHECK/symlink-list.txt"
 symlink_check() {
   _sy_name="$1"
   shift
-  find_run "$_sy_name (シンボリックリンクの列挙)" "$@" -type l
+  find_run "$_sy_name (シンボリックリンクの列挙)" "$@" -type l -print
   _sy_st=0
   LC_ALL=C sort "$FIND_OUT" > "$SYMLINK_LIST" 2> "$TMPDIR_CHECK/tool.err" || _sy_st=$?
   if [ "$_sy_st" -ne 0 ]; then
     tool_error "$_sy_name (シンボリックリンクの整列)" sort "$_sy_st" "$TMPDIR_CHECK/tool.err"
   fi
-  while IFS= read -r _sy_p; do
-    if [ ! -f "$_sy_p" ]; then
-      fail "unverifiable symlink found: $_sy_p"
-    fi
-  done < "$SYMLINK_LIST"
+  _sy_p=""
+  IFS= read -r _sy_p < "$SYMLINK_LIST" || :
+  if [ -n "$_sy_p" ]; then
+    fail "unverifiable symlink found: ${_sy_p#./}"
+  fi
 }
 
 SRC_DIR="src"
 SKILL_DIR="skills/nativum-ui"
 
 # ファイル名とシンボリックリンクの検査: src/ と 2 つのディレクトリの下の全てのエントリ (種類を問わない。リンクは辿らない。一覧には入らない
-# ディレクトリ・リンク・他の拡張子のファイルも含む) の名前を検査し (改行は find 自身で見つけ、他は出力に names_check をかける)、次に全てのリンクが
-# 通常ファイルに解決できることを検査する。src/ の読み取りも、一覧を作る探索も、これより後。
-# examples/ が無いときは (リンクが指す先が無い場合は除く。それは下の symlink_check の違反)、find の失敗 (内部エラー) ではなく、従来どおり HTML が無いという違反として報告する。
+# ディレクトリ・リンク・他の拡張子のファイルも含む) の名前を検査し (改行は find 自身で見つけ、他は出力に names_check をかける)、次にリンクが 1 つも無いことを
+# 検査する。src/ の読み取りも、一覧を作る探索も、これより後。
+# examples/ が無いときは (examples がリンクのときは除く。それは下の symlink_check の違反)、find の失敗 (内部エラー) ではなく、従来どおり HTML が無いという違反として報告する。
 if [ ! -d "$SKILL_DIR/examples" ] && [ ! -L "$SKILL_DIR/examples" ]; then
   fail "skill example HTML が見つかりません: $SKILL_DIR/examples"
 fi
@@ -207,7 +208,7 @@ symlink_check "シンボリックリンクの検査" "$SRC_DIR" "$SKILL_DIR/exam
 # src/ の実在クラス・トークン一覧 (クラスは .nv- で始まるもののみ)。
 # 抽出結果が 0 件 (grep が 1) でも一覧が空になるだけで、エラーは gr がその場で fail にする。
 # sed / sort は単独のコマンドとして実行する (失敗すれば set -e で止まり、終了処理が内部エラーとして報告する)。
-# 読むのは通常ファイルの src/*.css だけ (x.css というディレクトリ・FIFO は grep が読めない)。リンクはファイルへのものだけで、リンク先を読む。
+# 読むのは通常ファイルの src/*.css だけ (x.css というディレクトリ・FIFO は grep が読めない)。
 SRC_CLASSES="$TMPDIR_CHECK/src-classes.txt"
 SRC_TOKENS="$TMPDIR_CHECK/src-tokens.txt"
 set --
@@ -242,8 +243,7 @@ if [ ! -f "$SKILL_DIR/examples/popover.html" ]; then
 fi
 
 # 検査対象ファイル: examples/*.html と references/**/*.md (一覧は $EXAMPLE_FILES、1 行 1 ファイル)。
-# 名前が合っても通常ファイルでないもの (x.md というディレクトリ・FIFO) は読めないので外す。リンクはファイルへのものだけで、リンク先を読み、
-# 報告するパスはリンク自身のパスである。
+# 名前が合っても通常ファイルでないもの (x.md というディレクトリ・FIFO) は読めないので外す。リンクは上の symlink_check が既に弾いている。
 find_run "検査対象ファイルの探索" "$SKILL_DIR/examples" "$SKILL_DIR/references" \( -name '*.html' -o -name '*.md' \)
 EXAMPLE_FILES="$TMPDIR_CHECK/example-files.txt"
 : > "$EXAMPLE_FILES"

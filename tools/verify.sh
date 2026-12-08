@@ -11,7 +11,7 @@
 # JS 探索・node_modules・lockfile の探索は .git / .direnv / .opencode を prune する (PRUNE_EXPR。.opencode は agent 実行環境)。
 # ただし GitHub Actions (環境変数 GITHUB_ACTIONS=true) では厳格モードになり .git だけを prune する (下記)。
 # HTML (*.html *.htm *.shtml)・CSS (*.css)・XML として解釈される文書型 (svg 等) の検査は、公式ルート
-# (HTML・XML は examples/ skills/、CSS は src/ examples/ skills/。リンクを辿る) と、リポジトリ全体
+# (HTML・XML は examples/ skills/、CSS は src/ examples/ skills/。リンクは無い: 下記 symlink_check) と、リポジトリ全体
 # (JS 探索と同じ prune。リンクは辿らない) の和集合を対象にする (下記 scan_set)。markdown (*.md *.markdown) は、コード
 # (fenced code・inline code span) を空白にしたコピーを同じ HTML の検査にかける (下記 7b の MD_AWK / md_set)。
 # 拡張子がそれ以外のファイルは先頭を見て markup か判定し、HTML として検査する / 検査できない文書型として
@@ -20,9 +20,13 @@
 # 検査の対象にするファイルの一覧は、何かを読む前に 0 で全て作る。その前に、木全体のエントリ (ファイル・ディレクトリ・リンク。リンク切れも) の名前を
 # 検査する (下記 tree_names_check)。空白・制御文字・glob 文字等を含む名前は一覧を未クォートで反復できず、別のファイルを検査したり黙って落としたり
 # するので、検査できない名前として fail にする (下記 UNSAFE_NAME_RE)。
-# 公式ルート (src examples skills) の下のシンボリックリンクは、通常ファイルに解決できなければならない (下記 symlink_check)。ディレクトリへのリンク・リンク切れ・
-# 解決できないリンク・特殊ファイルへのリンクは fail にする。これでルートを find -L で辿っても、循環せず、ルートの外のディレクトリへも出ないので、
-# BSD と GNU の find が同じ結果になる (find のメッセージは解釈しない)。ルートの外のリンクは辿らず、従来どおり。
+# 検査する木にシンボリックリンクがあってはならない: 公式ルート (src examples skills) の下は、リンク先が何であっても (通常ファイルでも) fail にする (下記 symlink_check)。
+# 厳格モードは木全体 (.git を除く) を同じ規則で検査する。ローカルモードで git の作業ツリーなら、索引のパス (追跡対象とステージ済み) がディスク上でリンクなら fail にする
+# (下記 index_symlink_check。公式ルートの外の未追跡のリンクは見ない)。git はリンク先のパスの文字列しか保存せず、リンク先はゲートを走らせる環境が決める
+# (リポジトリの外のファイル・ディレクトリ、.git の中、リンク切れ、環境ごとに違うファイル) ので、リンク先はリポジトリの内容として検査できない。
+# 公式ルートの下にリンクが無いので、ルートを find -L で辿っても辿るリンクは無く、循環せず、BSD と GNU の find が同じ結果になる (find のメッセージは解釈しない)。
+# 同じ理由 (検査した内容と git が配る内容を一致させる) で、.gitmodules という名前のエントリ (submodule。actions/checkout は取得しない) と、.gitattributes という名前のエントリ
+# (working-tree-encoding・export-subst・filter 等で、作業ツリーや git archive のバイトが blob と違う) も fail にする (下記 forbidden_entry_check。ローカルの作業ツリーでは索引の gitlink も)。
 # ローカルモードの git の状態 (作業ツリー・作業ツリーの外・git の失敗) は GIT_STATE で 1 回だけ決める。リポジトリの中で git が失敗したとき、
 # または git コマンドが無いときは「作業ツリーではない」ではなく内部エラーにする (git が必要。厳格モードは git を呼ばない)。
 #
@@ -207,32 +211,33 @@ nl_check() {
   fi
 }
 
-# symlink_check <検査名> <ルート...>: ルート (ルート自身も) の下のシンボリックリンクを、リンクを辿らずに全て列挙し (find -type l)、通常ファイルに
-# 解決できないものがあれば fail にする: ディレクトリへのリンク (ループを作れる唯一の方法)・リンク切れ・解決できないリンク (ELOOP)・FIFO 等の特殊ファイルへの
-# リンク。メッセージは 1 つ (unverifiable symlink found: <パス>)。[ -f ] はリンクを辿るが開かないので、FIFO でも止まらない。複数あれば LC_ALL=C sort の
-# 最初の 1 件を報告する (find の列挙順は実装で違う)。通れば、ルートの下にディレクトリへのリンクが無いので、find -L でも辿るのはファイルへのリンクだけである。
+# symlink_check <検査名> <find の引数...>: find の引数 (ルート。ルートの下の一部を除くときは `. \( -path ./.git \) -prune -o` のように式を前に付ける) の下に
+# シンボリックリンクが 1 つでもあれば fail にする。リンク先が何であっても (通常ファイルでも) 違反である: git はリンク先のパスの文字列だけを保存し、リンク先は
+# ゲートを走らせる環境が決める (リポジトリの外のファイル・ディレクトリ、.git の中、リンク切れ、環境ごとに違う /etc/hosts 等) ので、リポジトリの内容として検査できない。
+# 列挙はリンクを辿らない (find -type l -print。ルート自身がリンクでも出る) ので、ループや FIFO でも find は止まらない。複数あれば LC_ALL=C sort の最初の 1 件を報告する
+# (find の列挙順は実装で違う)。メッセージは 1 つ (unverifiable symlink found: <パス>。先頭の ./ は外す)。
 # 報告するパスの名前は検査済みでなければならない: 呼び出す前に、同じルートの全てのエントリの名前を (リンクを辿らずに) 検査すること。
 SYMLINK_LIST="$TMPDIR_CHECK/symlink-list.txt"
 symlink_check() {
   _sy_name="$1"
   shift
-  find_run "$_sy_name (シンボリックリンクの列挙)" "$@" -type l
+  find_run "$_sy_name (シンボリックリンクの列挙)" "$@" -type l -print
   _sy_st=0
   LC_ALL=C sort "$FIND_OUT" > "$SYMLINK_LIST" 2> "$TMPDIR_CHECK/tool.err" || _sy_st=$?
   if [ "$_sy_st" -ne 0 ]; then
     tool_error "$_sy_name (シンボリックリンクの整列)" sort "$_sy_st" "$TMPDIR_CHECK/tool.err"
   fi
-  while IFS= read -r _sy_p; do
-    if [ ! -f "$_sy_p" ]; then
-      fail "unverifiable symlink found: $_sy_p"
-    fi
-  done < "$SYMLINK_LIST"
+  _sy_p=""
+  IFS= read -r _sy_p < "$SYMLINK_LIST" || :
+  if [ -n "$_sy_p" ]; then
+    fail "unverifiable symlink found: ${_sy_p#./}"
+  fi
 }
 
 # tree_names_check <検査名>: 木全体のエントリの名前を、種類を問わず (ファイル・ディレクトリ・リンク。リンク切れ・ディレクトリへのリンクも)
 # 検査する。一覧を作る探索は [ -f ] で絞るので、これらは一覧に入らず、名前が検査されないままになる。次の 2 つの探索が出す全てのエントリを検査する。
-# どちらもリンクを辿らない (公式ルートの下にディレクトリへのリンクが無いことは、この後の symlink_check が保証する。それまでに find -L を使うと、
-# ループで find が失敗する。名前を先に検査するので、検査できない名前のリンクは symlink_check ではなくここで報告される)。
+# どちらもリンクを辿らない (公式ルートの下にリンクが無いことは、この後の symlink_check が保証する。それまでに find -L を使うと、
+# ディレクトリへのリンクの循環で find が失敗しうる。名前を先に検査するので、検査できない名前のリンクは symlink_check ではなくここで報告される)。
 #   (A) 公式ルート src examples skills。一覧を作る探索 (find -L) と同じエントリを出す (symlink_check が通れば)。(B) の部分集合だが、
 #       複数の違反があるときに最初に報告するパスが変わらないよう、先に検査する。
 #   (B) リポジトリ全体: SNIFF_PRUNE を prune する (ローカルでは先頭が . の最上位エントリを全て、厳格モードでは .git だけ)。
@@ -253,12 +258,12 @@ tree_names_check() {
 }
 
 # scan_set <検査名> <公式ルート (空白区切り)> <find の名前条件...>: 検査対象ファイルの一覧を作る。
-#   (A) 公式ルート: find -L (ツリー内のシンボリックリンクのファイルを辿る。リンクはファイルへのものだけである: 0 の symlink_check が保証する。git はリンクを
-#       保存し、ブラウザはリンク先がどこにあってもそのまま配信できるため)。結果は $SCAN_OFFICIAL。
+#   (A) 公式ルート: find -L (公式ルートの下にシンボリックリンクは無い: 0 の symlink_check が保証するので、辿るリンクは無く、-L の有無で結果は変わらない。
+#       -L は残してあるだけである)。結果は $SCAN_OFFICIAL。
 #   (B) リポジトリ全体: JS/TS 検査と同じ prune (PRUNE_EXPR) でリンクは辿らず、名前に合う
-#       ファイルとリンクのうち [ -f ] が真のものだけを ./ なしで $SCAN_REPO へ出す。-f はリンクを 1 回だけ辿るので、
-#       名前が .html のリンクはリンク先を読み、リンク切れ・ディレクトリへのリンクは落ちる。ルート直下に
-#       /nix/store 等へのリンクがあっても、その先は走査しない。
+#       ファイルとリンクのうち [ -f ] が真のものだけを ./ なしで $SCAN_REPO へ出す。-f はリンクを 1 回だけ辿るので、名前が .html のリンクはリンク先を読み、
+#       リンク切れ・ディレクトリへのリンクは落ちる。ただし 0 の検査が、厳格モードの全てのリンクと、ローカルモードの git の索引にあるリンクを fail にするので、ここへ届くのは
+#       ローカルモードの公式ルートの外の未追跡のリンクだけである (読み取り専用で、リンク先は検査対象に入る)。ルート直下に /nix/store 等へのリンクがあっても、その先は走査しない。
 #   和集合 (LC_ALL=C sort -u) は $SCAN_LIST。呼び出しごとに 3 つとも上書きされる。
 SCAN_OFFICIAL="$TMPDIR_CHECK/scan-official.txt"
 SCAN_REPO="$TMPDIR_CHECK/scan-repo.txt"
@@ -468,11 +473,90 @@ sniff_list() {
   sort_union "$_sn_name" "$SNIFF_LIST" "$SNIFF_OFFICIAL" "$SNIFF_REPO"
 }
 
-# 0. 検査対象ファイルの一覧と、検査できないファイル名・シンボリックリンクの検査。まず tree_names_check が、何かを読む前に木全体のエントリの名前を
-#    (リンクを辿らずに) 検査し、次に symlink_check が公式ルートの下のリンクが全て通常ファイルに解決できることを検査する。
+# index_symlink_check: GIT_STATE が worktree のとき、索引 (GIT_INDEX。追跡対象とステージ済み) の各パスについて、パス自身と、途中のディレクトリの各成分 (浅い方から) が
+#   ディスク上でシンボリックリンクなら fail にする (メッセージは symlink_check と同じ。報告するのはリンク自身のパス)。索引のパスはリポジトリの内容として宣言されたもので、
+#   実体がリンクに置き換わっていれば、読むのはリポジトリの内容ではない (md_set の (C) は索引のパスをそのまま読む)。途中の成分も見るのは、追跡対象のディレクトリが
+#   ディスク上でディレクトリへのリンクに置き換わると、その下の索引のパスが [ -f ] や [ -L ] でリンクの先を指すため。ディスクに無いパス (追跡対象を消した) は
+#   [ -L ] が偽なので対象外。未追跡のリンクは索引に無いので見ない (公式ルートの下は symlink_check が見る)。git は呼ばない (索引は上の GIT_STATE のブロックが作り、
+#   名前も検査済み)。索引の順 (パスのバイト順) の最初の 1 件を報告する。
+index_symlink_check() {
+  while IFS= read -r _ix_p; do
+    _ix_cur=""
+    _ix_rest="$_ix_p"
+    while :; do
+      case "$_ix_rest" in
+        */*)
+          _ix_cur="$_ix_cur${_ix_rest%%/*}"
+          if [ -L "$_ix_cur" ]; then
+            fail "unverifiable symlink found: $_ix_cur"
+          fi
+          _ix_cur="$_ix_cur/"
+          _ix_rest="${_ix_rest#*/}"
+          ;;
+        *)
+          _ix_cur="$_ix_cur$_ix_rest"
+          if [ -L "$_ix_cur" ]; then
+            fail "unverifiable symlink found: $_ix_cur"
+          fi
+          break
+          ;;
+      esac
+    done
+  done < "$GIT_INDEX"
+}
+
+# index_gitlink_check: GIT_STATE が worktree のとき、索引の各パスのうち、ディスク上でディレクトリ (リンクではない: リンクは直前の index_symlink_check が fail にしている) のものは
+#   gitlink (submodule。別のリポジトリのコミット ID) なので fail にする。通常のファイルの索引のパスがディレクトリになることは無い。actions/checkout は submodule を取得しないので CI では空の
+#   ディレクトリを見るだけで、再帰的に clone した利用者は誰も検査していない内容を受け取る。メッセージは forbidden_entry_check の .gitmodules と同じ。
+#   ディスクに無い gitlink は何も届けないので対象外 ([ -d ] が偽)。git は呼ばない。索引の順の最初の 1 件を報告する。
+index_gitlink_check() {
+  while IFS= read -r _gl_p; do
+    if [ -d "$_gl_p" ]; then
+      fail "unverifiable submodule found: $_gl_p"
+    fi
+  done < "$GIT_INDEX"
+}
+
+# forbidden_entry_check <検査名> <名前> <メッセージの先頭>: 木の中に、この名前 (大文字小文字を区別しない。種類は問わない: ファイル・ディレクトリ・リンク) のエントリがあれば fail にする。
+#   名前だけを見る (中身・属性の構文・パターンは解釈しない)。探索は、厳格モードは .git だけを prune する。ローカルモードは名前の検査と同じ探索 (先頭が . の最上位エントリを prune する) で、
+#   prune される最上位エントリ自身の名前は先に比べるので、最上位の .gitattributes は見つかる。さらに git の作業ツリーなら、索引のパスの最後の成分も同じ名前で比べる
+#   (prune された .github/.gitattributes のような追跡対象と、ディスクから消した追跡対象。コミットには入るので、消してあっても fail)。探索の結果は LC_ALL=C の整列順の最初の 1 件、
+#   次に索引の順の最初の 1 件を報告する。報告するパスの名前は検査済み (tree_names_check と索引の名前の検査)。
+FE_LIST="$TMPDIR_CHECK/forbidden-list.txt"
+FE_INDEX="$TMPDIR_CHECK/forbidden-index.txt"
+forbidden_entry_check() {
+  _fe_label="$1"
+  _fe_name="$2"
+  _fe_msg="$3"
+  if [ "$STRICT_MODE" = 1 ]; then
+    find_run "$_fe_label (リポジトリ全体)" . \( -path ./.git \) -prune -o -iname "$_fe_name" -print
+  else
+    find_run "$_fe_label (リポジトリ全体)" . -iname "$_fe_name" -print -o \( -path "$SNIFF_PRUNE" \) -prune
+  fi
+  sort_union "$_fe_label (整列)" "$FE_LIST" "$FIND_OUT"
+  _fe_p=""
+  IFS= read -r _fe_p < "$FE_LIST" || :
+  if [ -n "$_fe_p" ]; then
+    fail "$_fe_msg: ${_fe_p#./}"
+  fi
+  if [ "$GIT_STATE" = worktree ]; then
+    if gr "$_fe_label (索引)" -iE "(^|/)[.]${_fe_name#.}\$" "$GIT_INDEX" > "$FE_INDEX"; then
+      IFS= read -r _fe_p < "$FE_INDEX"
+      fail "$_fe_msg: $_fe_p"
+    fi
+  fi
+}
+
+# 0. 検査対象ファイルの一覧と、検査できないファイル名・シンボリックリンク・submodule・git の属性ファイルの検査。まず tree_names_check が、何かを読む前に木全体のエントリの名前を
+#    (リンクを辿らずに) 検査し、次に symlink_check が公式ルートの下にリンクが無いことを (リンク先が何であっても fail)、厳格モードでは木全体 (.git を除く) にリンクが無いことを、
+#    ローカルモードの git 作業ツリーでは index_symlink_check が索引のパスがリンクでないことを検査する (GIT_INDEX が空なら何も検査しない)。その次に、git が配る内容と検査する内容を
+#    ずらす 2 つを、報告の順に検査する: submodule (.gitmodules という名前のエントリと、ローカルの作業ツリーでは索引のパスがディレクトリである gitlink。別のリポジトリの内容は
+#    actions/checkout が取得しないので CI は検査できない) と、.gitattributes という名前のエントリ (working-tree-encoding・export-subst・filter・ident・eol で、作業ツリーの
+#    バイトが blob と違ったり、git archive の出力が両方と違ったりする。属性の構文は解釈せず、名前だけで fail にする)。リポジトリの外の属性 (.git/info/attributes・グローバル設定) は
+#    リポジトリの内容ではないので対象外。ここまでは何も読まない。
 #    CSS・HTML・XML として解釈される文書型・内容判定・markdown の一覧は、その後ここで全て作る (find -L を使うのはこの後だけ。リポジトリの中身を
 #    読むのは、内容判定の分類 (sniff_classify) と後の検査)。不変条件: 反復する一覧の全てのパスは、使う前に名前を検査済みである。根拠:
-#      - sniff_list と md_set の (A) (src examples skills の find -L の -type f) は tree_names_check (A) の部分集合 (リンクはファイルへのものだけなので、
+#      - sniff_list と md_set の (A) (src examples skills の find -L の -type f) は tree_names_check (A) の部分集合 (リンクが無いので、
 #        find -L と find は同じ名前を出す)。(B) (SNIFF_PRUNE を prune し、
 #        リンクを辿らず、-type f / -type l を [ -f ] で絞って ./ を外す) は tree_names_check (B) の部分集合。md_set の (C) は GIT_INDEX の部分集合で、
 #        索引は上の GIT_STATE のブロックが検査済み (MD_GIT は worktree のときだけ作られる)。そこで sniff_list と md_set は自分では検査しない。
@@ -483,6 +567,16 @@ sniff_list() {
 #    公式ルートの HTML ($HTML_OFFICIAL) の有無は 7 で判定する。
 tree_names_check "木全体のファイル名の検査"
 symlink_check "公式ルートのシンボリックリンクの検査" src examples skills
+if [ "$STRICT_MODE" = 1 ]; then
+  symlink_check "リポジトリ全体のシンボリックリンクの検査" . \( $PRUNE_EXPR \) -prune -o
+elif [ "$GIT_STATE" = worktree ]; then
+  index_symlink_check
+fi
+forbidden_entry_check "submodule の検査" .gitmodules "unverifiable submodule found"
+if [ "$GIT_STATE" = worktree ]; then
+  index_gitlink_check
+fi
+forbidden_entry_check "git の属性ファイルの検査" .gitattributes "unverifiable git attributes file found"
 CSS_LIST="$TMPDIR_CHECK/css-list.txt"
 HTML_OFFICIAL="$TMPDIR_CHECK/html-official.txt"
 HTML_SCAN_LIST="$TMPDIR_CHECK/html-scan-list.txt"
