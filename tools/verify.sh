@@ -44,14 +44,17 @@ fail() {
 #   PRUNE_EXPR: JS/TS・node_modules・lockfile・scan_set (B) の全ての探索が共有する prune 条件 (find の式。単語分割して使う)。
 #   SNIFF_PRUNE: 内容判定の探索 (sniff_set (B)) の prune パターン。ローカルでは先頭が . の最上位エントリを全て
 #     除外する (.omp/ .playwright-mcp/ 等のローカルのツール状態は任意のキャッシュ済みページを持ちうる。
-#     追跡対象の dot ディレクトリは厳格モードが見る)。
+#     追跡対象の dot ディレクトリは厳格モードが見る。markdown だけは、ローカルでも git の索引にあるものを md_set が足す)。
+#   STRICT_MODE: 厳格モードなら 1。md_set がローカルモードだけ git を呼ぶために使う。
 if [ "${GITHUB_ACTIONS:-}" = true ]; then
   PRUNE_EXPR='-path ./.git'
+  STRICT_MODE=1
   SNIFF_PRUNE='./.git'
   echo "厳格モード (GITHUB_ACTIONS=true): .direnv / .opencode 等も検査します (除外は .git のみ)"
 else
   PRUNE_EXPR='-path ./.git -o -path ./.direnv -o -path ./.opencode'
   SNIFF_PRUNE='./.?*'
+  STRICT_MODE=0
 fi
 
 # 一時ディレクトリ (dist drift の一時ビルド先、HTML 正規化コピー、検査ツールの stderr 置き場)。
@@ -943,10 +946,18 @@ md_selftest "BOM は dead (行頭の BOM を壊さない)" ""
 # md_set: markdown の検査対象を MD_LIST へ書く。scan_set / sniff_set と同じ形: (A) 公式ルート examples skills を find -L で、
 #   (B) リポジトリ全体を、内容判定 (sniff_set) と同じ prune (SNIFF_PRUNE。ローカルでは先頭が . の最上位エントリを全て除外する:
 #   .omp/ のようなローカルのツール状態は任意の markdown を持ちうる。厳格モードは .git だけ) でリンクを辿らず、[ -f ] で絞って。
+#   (C) ローカルモードだけ、git の索引 (git ls-files。追跡対象とステージ済みで、未追跡は含まない) のうち先頭が . のパスを足す。
+#   (B) の prune で .github/release-notes/ のような追跡対象の markdown が CI の厳格モードでしか検査されなくなるのを防ぐ。
+#   .omp/ 等の未追跡のツール状態は索引に無いので入らない。名前の条件は find の -iname '*.md' -o -iname '*.markdown' と同じ。
+#   [ -f ] (作業ツリーから消したファイルは落ちる) と sort -u は (B) と同じ。git の作業ツリーでなければ従来どおりで、情報行を 1 つ出す。
+#   作業ツリーで git が失敗したら内部エラー。厳格モードは git を呼ばない。
 MD_OFFICIAL="$TMPDIR_CHECK/md-official.txt"
 MD_REPO="$TMPDIR_CHECK/md-repo.txt"
 MD_LIST="$TMPDIR_CHECK/md-list.txt"
 MD_STRIPPED="$TMPDIR_CHECK/md-stripped.txt"
+MD_INDEX="$TMPDIR_CHECK/md-index.txt"
+MD_DOT="$TMPDIR_CHECK/md-dot.txt"
+MD_GIT="$TMPDIR_CHECK/md-git.txt"
 md_set() {
   find_run "markdown 検査対象の探索 (公式ルート)" -L examples skills -type f \( -iname '*.md' -o -iname '*.markdown' \)
   cp "$FIND_OUT" "$MD_OFFICIAL"
@@ -958,7 +969,28 @@ md_set() {
       printf '%s\n' "${_md_p#./}" >> "$MD_REPO"
     fi
   done < "$FIND_OUT"
-  sort_union "markdown 検査対象の和集合" "$MD_LIST" "$MD_OFFICIAL" "$MD_REPO"
+  : > "$MD_GIT"
+  if [ "$STRICT_MODE" = 0 ]; then
+    if git rev-parse --is-inside-work-tree > /dev/null 2>&1; then
+      _md_st=0
+      git -c core.quotePath=false ls-files > "$MD_INDEX" 2> "$TMPDIR_CHECK/tool.err" || _md_st=$?
+      if [ "$_md_st" -ne 0 ]; then
+        tool_error "markdown 検査対象の探索 (git の索引)" git "$_md_st" "$TMPDIR_CHECK/tool.err"
+      fi
+      : > "$MD_DOT"
+      if gr "markdown 検査対象の探索 (索引の絞り込み)" -iE '^\.(md|markdown)$|^\..*\.(md|markdown)$' "$MD_INDEX" > "$MD_DOT"; then
+        :
+      fi
+      while IFS= read -r _md_p; do
+        if [ -f "$_md_p" ]; then
+          printf '%s\n' "$_md_p" >> "$MD_GIT"
+        fi
+      done < "$MD_DOT"
+    else
+      echo "git の作業ツリーではないため、先頭が . の最上位ディレクトリの markdown は検査しません (GitHub Actions の厳格モードは検査します)"
+    fi
+  fi
+  sort_union "markdown 検査対象の和集合" "$MD_LIST" "$MD_OFFICIAL" "$MD_REPO" "$MD_GIT"
 }
 
 # 7. remote / 実行可能 markup が存在しない (HTML — examples/ skills/ とリポジトリ全体の全 *.html / *.htm / *.shtml)
@@ -1240,12 +1272,24 @@ fi
 # 8b''. (続き) server-side template tag は official examples に置かない。サーバが解釈するコードで、ここでは内容を検査できない。
 #    (a) 正規化コピー上の <? と <% (リテラル): <?php … ?> / <?= … ?> / <% … %>。コード例の &lt;?php は < が
 #        デコードされないので無害に残る。.html が <?xml 宣言で始まる場合もこの検査で fail になる (意図した動作)。
-#    (b) HTML の検査対象 ($HTML_FILES。markdown は含まない) の生のテキストの {{ と {% (Liquid / Jinja / Twig / Go 等)。
+#    (b) HTML の検査対象 ($HTML_FILES。markdown は含まない。markdown は次の (c)) の生のテキストの {{ と {% (Liquid / Jinja / Twig / Go 等)。
 #        テンプレートエンジンはソースを読むので、正規化・デコードしたコピーではなく生のファイルを見る
 #        (コード例の &#123;&#123; は通る)。
 if gr "server-side template tag" -E '<[?%]' "$HTML_FLAT" > /dev/null \
   || gr "server-side template 構文 ({{ / {%)" -E '\{[{%]' $HTML_FILES > /dev/null; then
   fail "server-side template tag found in official examples"
+fi
+
+# 8b''. (続き 2) markdown の {{ と {%。(b) と同じ理由で生のテキストを見る。Jekyll (Liquid)・Eleventy・Hugo・Zola・MkDocs 等の静的サイト
+#    生成ツールは markdown renderer の前に、ソースへテンプレートエンジンを走らせる。コードブロックの中も展開するので、
+#    コードの除去はせず、散文・inline code・fenced code のどこでも { の直後が { または % なら違反 (最初の 1 件のパスと行番号を出す)。
+#    表示したいときは、コードの外で &#123;&#123; と書く。/dev/null は、一覧が空でも grep が標準入力を読まず、
+#    常にパスを出力するための追加のオペランド (-a: 不正なバイト列のファイルでも「Binary file matches」ではなく行を出させる)。
+MD_TPL="$TMPDIR_CHECK/md-template.txt"
+if gr "server-side template 構文 (markdown の {{ / {%)" -anE '\{[{%]' $MD_FILES /dev/null > "$MD_TPL"; then
+  IFS= read -r MD_TLINE < "$MD_TPL"
+  MD_TREST="${MD_TLINE#*:}"
+  fail "server-side template tag found in markdown: ${MD_TLINE%%:*}:${MD_TREST%%:*}"
 fi
 
 # 8b'''. stylesheet の <link> の href は .css で終わること (? / # 以降と、引用符内の前後の空白は許容)。
