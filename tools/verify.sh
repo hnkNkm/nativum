@@ -23,23 +23,68 @@
 # 公式ルート (src examples skills) の下のシンボリックリンクは、通常ファイルに解決できなければならない (下記 symlink_check)。ディレクトリへのリンク・リンク切れ・
 # 解決できないリンク・特殊ファイルへのリンクは fail にする。これでルートを find -L で辿っても、循環せず、ルートの外のディレクトリへも出ないので、
 # BSD と GNU の find が同じ結果になる (find のメッセージは解釈しない)。ルートの外のリンクは辿らず、従来どおり。
-# ローカルモードの git の状態 (作業ツリー・git なし・作業ツリーの外・git の失敗) は GIT_STATE で 1 回だけ決める。リポジトリの中で git が
-# 失敗したときは「作業ツリーではない」ではなく内部エラーにする。
+# ローカルモードの git の状態 (作業ツリー・作業ツリーの外・git の失敗) は GIT_STATE で 1 回だけ決める。リポジトリの中で git が失敗したとき、
+# または git コマンドが無いときは「作業ツリーではない」ではなく内部エラーにする (git が必要。厳格モードは git を呼ばない)。
 #
 # POSIX shell + 標準Unix toolのみ。正規表現は POSIX ERE (\b や \s は使わない)。
 #
 # 検査に使う grep / find 自体のエラー (不正な正規表現・読めないファイル等) は
-# 「違反なし」とみなさず、違反とは別の内部エラーメッセージで fail にする (fail closed)。
+# 「違反なし」とみなさず、違反とは別の内部エラーメッセージで fail にする (fail closed)。fail を通らない他のコマンドの失敗と、
+# シグナルによる中断も、メッセージなしで終わらせず内部エラーとして報告する (下の共有ブロック)。
 set -eu
+
+# ロケール: 検査は全てバイト単位で行う。呼び出し元のロケールに任せると、macOS (BSD) の grep は UTF-8 ロケールで不正な UTF-8 のバイト列を含む行を黙って
+# 読み飛ばし (違反を見逃す)、tr は "Illegal byte sequence" で失敗する。そこで C ロケールに固定して export する (LC_ALL は LANG と他の LC_* に優先し、
+# 子プロセス (build.sh・find・git 等) にも渡る)。正規表現は ASCII のリテラルと [a-z] 等の範囲・[:space:] 等のクラスだけを使い、非 ASCII のリテラルは使わない。
+LC_ALL=C
+export LC_ALL
 
 cd "$(dirname "$0")/.."
 
+# このスクリプトの失敗メッセージの接頭辞 (下の共有ブロックが使う。tools/check-skill-examples.sh と違うのはこの 1 行だけ)。
+GATE_PREFIX=VERIFY
+
+# ---- ここから共有ブロック (fail・終了処理・シグナル・一時ディレクトリの作成。tools/check-skill-examples.sh と同じ内容。同期して保つこと) ----
 # メッセージは printf で出す。echo はシェルによって (dash・macOS の /bin/sh) バックスラッシュのエスケープを解釈し、
 # ファイル名に含まれる \t や \\ が別の文字に変わって、報告するパスが実際の名前と違ってしまう。
+# GATE_FAILED は、fail が (または下の gate_signal が) 既にメッセージを出したことを終了処理に伝える。
+GATE_FAILED=0
 fail() {
-  printf '%s\n' "VERIFY FAIL: $1" >&2
+  GATE_FAILED=1
+  printf '%s\n' "$GATE_PREFIX FAIL: $1" >&2
   exit 1
 }
+
+# 終了処理 (EXIT)。終了状態が 0 でなく、fail も gate_signal も出していないのは、fail を通らないコマンド (cp・cat・sed・sort・mktemp・build.sh の起動・リダイレクト等) が
+# set -e でスクリプトを止めたということなので、メッセージなしで終わらせず内部エラーとして報告する (終了状態は変わらない)。成功 (0) のときと、メッセージを出した後は何も出さない。
+# 一時ディレクトリは rm -rf で消す (既に無くてもエラーを出さない)。
+TMPDIR_CHECK=""
+gate_exit() {
+  _gx_st=$?
+  if [ "$_gx_st" -ne 0 ] && [ "$GATE_FAILED" -eq 0 ]; then
+    printf '%s\n' "$GATE_PREFIX FAIL: 内部エラー: 検査の途中でコマンドが失敗し、終了状態 $_gx_st で終了しました (違反の有無を判定できません)" >&2
+  fi
+  if [ -n "$TMPDIR_CHECK" ]; then
+    rm -rf "$TMPDIR_CHECK" || :
+  fi
+}
+
+# シグナル (HUP INT TERM): 以降の検査を続けず、中断を内部エラーとして報告して終了する (終了状態は 128 + シグナル番号。一時ディレクトリは上の EXIT が消す)。
+# trap の処理は実行中の外部コマンドが終わってから走る。受けたシグナルは以降無視し、メッセージが 2 回出ないようにする。
+gate_signal() { # $1 = シグナル名, $2 = 終了状態
+  trap '' HUP INT TERM
+  GATE_FAILED=1
+  printf '%s\n' "$GATE_PREFIX FAIL: 内部エラー: SIG$1 を受けて中断されました (interrupted。検査は完了していません)" >&2
+  exit "$2"
+}
+trap gate_exit EXIT
+trap 'gate_signal HUP 129' HUP
+trap 'gate_signal INT 130' INT
+trap 'gate_signal TERM 143' TERM
+
+# 一時ディレクトリ (検査ツールの stderr と、パイプの代わりに使う中間ファイルなどの置き場)。
+TMPDIR_CHECK="$(mktemp -d)" || fail "内部エラー: 一時ディレクトリを作れません (mktemp が失敗しました)"
+# ---- 共有ブロックここまで ----
 
 # 厳格モード: 環境変数 GITHUB_ACTIONS が true のときだけ有効 (GitHub Actions は常に設定する)。
 #   CI は見ない: エージェントのシェル等、開発機のツールも CI=true を export するため、スイッチにするとローカル実行が
@@ -68,17 +113,13 @@ else
   STRICT_MODE=0
 fi
 
-# 一時ディレクトリ (dist drift の一時ビルド先、HTML 正規化コピー、検査ツールの stderr 置き場)。
-TMPDIR_CHECK="$(mktemp -d)"
-trap 'rm -r "$TMPDIR_CHECK"' EXIT HUP INT TERM
-
 # 検査ツール自体の失敗は「違反なし」と区別する。
 #   grep の終了状態: 0 = 一致あり、1 = 一致なし、2 以上 = エラー。エラーを一致なしと同一視すると
 #   検査が黙って無効になるため、エラーは常に違反メッセージとは別の内部エラーとして fail にする。
 #   POSIX sh には pipefail が無いので、パイプの前段は中間ファイル ($TMPDIR_CHECK) へ出力して
 #   終了状態を個別に見る。fail は exit するため、gr / find_run / find_any はパイプや $( ) の中では使わない。
-#   tool_error / gr / find_run / find_any と、下記のファイル名の検査の部品 (NAME_NL から nl_check まで) と symlink_check は tools/check-skill-examples.sh に
-#   同じ内容の複製がある。変更するときは両方を同期して保つこと。
+#   tool_error / gr / find_run / find_any と、下記のファイル名の検査の部品 (NAME_NL から nl_check まで) と symlink_check と、上の共有ブロック (fail から TMPDIR_CHECK の作成まで) は
+#   tools/check-skill-examples.sh に同じ内容の複製がある (共有ブロックは GATE_PREFIX の行だけが違う)。変更するときは両方を同期して保つこと。
 tool_error() { # $1 = 検査名, $2 = ツール名, $3 = 終了状態, $4 = ツールの stderr を保存したファイル
   fail "内部エラー: 検査「$1」の $2 が終了状態 $3 で失敗しました (違反の有無を判定できません): $(head -n 3 "$4" | tr '\n' ' ')"
 }
@@ -280,24 +321,40 @@ nul_check() {
 
 # git の状態 (ローカルモードだけ。厳格モードは git を呼ばない)。先頭が . の最上位ディレクトリにある追跡対象の markdown (md_set) と、
 # 索引のファイル名の検査が使うので、ここで 1 回だけ決める。
-#   strict   : 厳格モード。git を呼ばない。
-#   nogit    : git コマンドが無い。
+#   strict   : 厳格モード。git を呼ばず、git が無くてもよい。
 #   notrepo  : git が作業ツリーではないと答えた (git ディレクトリの中等。rev-parse が 0 で true 以外を出す)、または git が失敗し、
-#              かつ作業ディレクトリから / までのどこにも .git というエントリ (ファイル・リンク・ディレクトリ) が無く GIT_DIR も無い。
+#              かつ作業ディレクトリから / までのどこにも .git というエントリ (ファイル・リンク・ディレクトリ) が無く GIT_DIR も無い、
+#              または git コマンドが無く、かつ同じく .git というエントリも GIT_DIR も無い (リポジトリの外の木)。
 #   worktree : git が作業ツリーだと答えた。索引の一覧 (git ls-files。追跡対象とステージ済みで、未追跡は含まない) を $GIT_INDEX へ保存する。
 #              一覧が空 (他のリポジトリの中に置いた未追跡のツリー、最初の git add の前等) でも worktree のままで、情報行を出す。
 #   git が失敗したのに .git が祖先にある (または GIT_DIR が設定されている) のは、リポジトリの中にいるのに git が答えられない状態
 #   (safe.directory による dubious ownership、壊れた設定・.git・HEAD 等)。「作業ツリーではない」と区別できず、先頭が . の
 #   追跡対象の markdown を黙って飛ばすことになるので、内部エラーにする (fail closed)。git の stderr は空行を詰めて渡す
 #   (tool_error は先頭の 3 行だけを出し、dubious ownership の対処 (git config --global --add safe.directory …) は 4 行目)。
+#   git コマンドが無いのに .git があるのも同じ理由で内部エラーにする (git が無い木が、リポジトリの外にあるとは言えない)。
 # 情報行 (strict 以外で、検査しない範囲があるとき) はこのブロックで 1 回だけ出す。
+#
+# git_evidence: 作業ディレクトリから / までのどこかに .git というエントリ (ファイル・リンク・ディレクトリ) があるか、GIT_DIR が設定されていれば 0
+# (リポジトリの中にいる証拠)、なければ 1。
+git_evidence() {
+  _gv_d="$(pwd -P)"
+  if [ -n "${GIT_DIR:-}" ]; then
+    return 0
+  fi
+  while :; do
+    if [ -e "$_gv_d/.git" ] || [ -L "$_gv_d/.git" ]; then
+      return 0
+    elif [ -z "$_gv_d" ]; then
+      return 1
+    else
+      _gv_d="${_gv_d%/*}"
+    fi
+  done
+}
 GIT_STATE=strict
 GIT_INDEX="$TMPDIR_CHECK/git-index.txt"
 if [ "$STRICT_MODE" = 0 ]; then
-  if ! command -v git > /dev/null 2>&1; then
-    GIT_STATE=nogit
-    echo "git が見つからないため、先頭が . の最上位ディレクトリにある追跡対象の markdown とファイル名は検査しません (GitHub Actions の厳格モードは検査します)"
-  else
+  if command -v git > /dev/null 2>&1; then
     GIT_ANSWER="$TMPDIR_CHECK/git-answer.txt"
     GIT_ERR="$TMPDIR_CHECK/git-err.txt"
     GIT_ERR_SHOWN="$TMPDIR_CHECK/git-err-shown.txt"
@@ -317,21 +374,7 @@ if [ "$STRICT_MODE" = 0 ]; then
       fi
     else
       # git が答えられない。リポジトリの中なら内部エラー、外なら作業ツリーではない。
-      _gs_d="$(pwd -P)"
-      _gs_found=0
-      if [ -n "${GIT_DIR:-}" ]; then
-        _gs_found=1
-      fi
-      while [ "$_gs_found" -eq 0 ]; do
-        if [ -e "$_gs_d/.git" ] || [ -L "$_gs_d/.git" ]; then
-          _gs_found=1
-        elif [ -z "$_gs_d" ]; then
-          break
-        else
-          _gs_d="${_gs_d%/*}"
-        fi
-      done
-      if [ "$_gs_found" -eq 1 ]; then
+      if git_evidence; then
         _gs_tr=0
         tr -s '\n' < "$GIT_ERR" > "$GIT_ERR_SHOWN" 2> "$TMPDIR_CHECK/tool.err" || _gs_tr=$?
         if [ "$_gs_tr" -ne 0 ]; then
@@ -341,20 +384,24 @@ if [ "$STRICT_MODE" = 0 ]; then
       fi
       GIT_STATE=notrepo
     fi
-    if [ "$GIT_STATE" = notrepo ]; then
-      echo "git の作業ツリーではないため、先頭が . の最上位ディレクトリにある追跡対象の markdown とファイル名は検査しません (GitHub Actions の厳格モードは検査します)"
-    else
-      _gs_st=0
-      git -c core.quotePath=false ls-files > "$GIT_INDEX" 2> "$TMPDIR_CHECK/tool.err" || _gs_st=$?
-      if [ "$_gs_st" -ne 0 ]; then
-        tool_error "git の索引の一覧" git "$_gs_st" "$TMPDIR_CHECK/tool.err"
-      fi
-      # 索引の全ての行 (先頭が . でないパスも。git が C 形式にした行は先頭が " で、これも違反)。厳格モードでは、同じ名前を
-      # 内容判定・markdown の探索が一覧にして検査する。
-      names_check "git の索引" "$GIT_INDEX"
-      if [ ! -s "$GIT_INDEX" ]; then
-        echo "git の索引にこのツリーのファイルが無いため、先頭が . の最上位ディレクトリにある追跡対象の markdown とファイル名は検査しません (GitHub Actions の厳格モードは検査します)"
-      fi
+  elif git_evidence; then
+    fail "内部エラー: git が見つかりません: git のリポジトリの中にある木では、ローカルモードは git が必要です (先頭が . の最上位ディレクトリにある追跡対象の markdown とファイル名を git の索引で検査するため。git が無いとそれらを黙って飛ばすことになります)。対処: git をインストールするか、変更を commit した clean な clone を厳格モード (GITHUB_ACTIONS=true ./tools/verify.sh。git を呼びません) で検査してください"
+  else
+    GIT_STATE=notrepo
+  fi
+  if [ "$GIT_STATE" = notrepo ]; then
+    echo "git の作業ツリーではないため、先頭が . の最上位ディレクトリにある追跡対象の markdown とファイル名は検査しません (GitHub Actions の厳格モードは検査します)"
+  else
+    _gs_st=0
+    git -c core.quotePath=false ls-files > "$GIT_INDEX" 2> "$TMPDIR_CHECK/tool.err" || _gs_st=$?
+    if [ "$_gs_st" -ne 0 ]; then
+      tool_error "git の索引の一覧" git "$_gs_st" "$TMPDIR_CHECK/tool.err"
+    fi
+    # 索引の全ての行 (先頭が . でないパスも。git が C 形式にした行は先頭が " で、これも違反)。厳格モードでは、同じ名前を
+    # 内容判定・markdown の探索が一覧にして検査する。
+    names_check "git の索引" "$GIT_INDEX"
+    if [ ! -s "$GIT_INDEX" ]; then
+      echo "git の索引にこのツリーのファイルが無いため、先頭が . の最上位ディレクトリにある追跡対象の markdown とファイル名は検査しません (GitHub Actions の厳格モードは検査します)"
     fi
   fi
 fi
@@ -520,7 +567,11 @@ fi
 
 # 5. コミット済み dist/ と src/ の整合性 (dist drift の検出)
 #    dist/ を破壊せず、一時ディレクトリへビルドして比較する
-NATIVUM_DIST="$TMPDIR_CHECK" ./tools/build.sh > /dev/null
+_bs_st=0
+NATIVUM_DIST="$TMPDIR_CHECK" ./tools/build.sh > /dev/null 2> "$TMPDIR_CHECK/tool.err" || _bs_st=$?
+if [ "$_bs_st" -ne 0 ]; then
+  tool_error "dist drift の一時ビルド" tools/build.sh "$_bs_st" "$TMPDIR_CHECK/tool.err"
+fi
 
 if ! cmp -s "$TMPDIR_CHECK/nativum.css" dist/nativum.css; then
   fail "dist/nativum.css が src/ と一致しません (tools/build.sh で再生成し、dist/ をコミットしてください)"
