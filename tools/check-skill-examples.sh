@@ -16,28 +16,69 @@
 # POSIX shell + 標準Unix toolのみ。
 #
 # 検査に使う grep / find 自体のエラー (読めないファイル・ディレクトリ等) は
-# 「違反なし」「対象なし」とみなさず、違反とは別の内部エラーメッセージで fail にする (fail closed)。
+# 「違反なし」「対象なし」とみなさず、違反とは別の内部エラーメッセージで fail にする (fail closed)。fail を通らない他のコマンドの失敗と、
+# シグナルによる中断も、メッセージなしで終わらせず内部エラーとして報告する (下の共有ブロック)。
 #
 # ファイル名とシンボリックリンク: src/ と 2 つのディレクトリ (examples/ と references/) の下の全てのエントリ (ファイル・ディレクトリ・リンク。find と同じくリンクは辿らない) の
 # 名前と、全てのシンボリックリンクが通常ファイルに解決できること (ディレクトリへのリンク・リンク切れ・解決できないリンク・特殊ファイルへのリンクは違反) は、
 # src/ も一覧も読む前に検査する (下記。tools/verify.sh と同じ定義と規則)。名前が合っても通常ファイルでないもの (x.md というディレクトリ・FIFO) は検査対象から外す。
 set -eu
 
+# ロケール: 検査は全てバイト単位で行う。呼び出し元のロケールに任せると、macOS (BSD) の grep は UTF-8 ロケールで不正な UTF-8 のバイト列を含む行を黙って
+# 読み飛ばし (違反を見逃す)、tr は "Illegal byte sequence" で失敗する。そこで C ロケールに固定して export する (LC_ALL は LANG と他の LC_* に優先し、
+# 子プロセス (find 等) にも渡る)。正規表現は ASCII のリテラルと [a-z] 等の範囲・[:space:] 等のクラスだけを使い、非 ASCII のリテラルは使わない。
+LC_ALL=C
+export LC_ALL
+
 cd "$(dirname "$0")/.."
 
+# このスクリプトの失敗メッセージの接頭辞 (下の共有ブロックが使う。tools/verify.sh と違うのはこの 1 行だけ)。
+GATE_PREFIX=EXAMPLES
+
+# ---- ここから共有ブロック (fail・終了処理・シグナル・一時ディレクトリの作成。tools/verify.sh と同じ内容。同期して保つこと) ----
 # メッセージは printf で出す。echo はシェルによって (dash・macOS の /bin/sh) バックスラッシュのエスケープを解釈し、
 # ファイル名に含まれる \t や \\ が別の文字に変わって、報告するパスが実際の名前と違ってしまう。
+# GATE_FAILED は、fail が (または下の gate_signal が) 既にメッセージを出したことを終了処理に伝える。
+GATE_FAILED=0
 fail() {
-  printf '%s\n' "EXAMPLES FAIL: $1" >&2
+  GATE_FAILED=1
+  printf '%s\n' "$GATE_PREFIX FAIL: $1" >&2
   exit 1
 }
 
-# 一時ディレクトリ (検査ツールの stderr と、パイプの代わりに使う中間ファイルの置き場)。
-TMPDIR_CHECK="$(mktemp -d)"
-trap 'rm -r "$TMPDIR_CHECK"' EXIT HUP INT TERM
+# 終了処理 (EXIT)。終了状態が 0 でなく、fail も gate_signal も出していないのは、fail を通らないコマンド (cp・cat・sed・sort・mktemp・build.sh の起動・リダイレクト等) が
+# set -e でスクリプトを止めたということなので、メッセージなしで終わらせず内部エラーとして報告する (終了状態は変わらない)。成功 (0) のときと、メッセージを出した後は何も出さない。
+# 一時ディレクトリは rm -rf で消す (既に無くてもエラーを出さない)。
+TMPDIR_CHECK=""
+gate_exit() {
+  _gx_st=$?
+  if [ "$_gx_st" -ne 0 ] && [ "$GATE_FAILED" -eq 0 ]; then
+    printf '%s\n' "$GATE_PREFIX FAIL: 内部エラー: 検査の途中でコマンドが失敗し、終了状態 $_gx_st で終了しました (違反の有無を判定できません)" >&2
+  fi
+  if [ -n "$TMPDIR_CHECK" ]; then
+    rm -rf "$TMPDIR_CHECK" || :
+  fi
+}
 
-# 以下の tool_error / gr / find_run / find_any と、ファイル名の検査の部品 (NAME_NL から nl_check まで) と、その後の symlink_check は tools/verify.sh の同名の定義と同じ内容
-# (同期して保つこと)。
+# シグナル (HUP INT TERM): 以降の検査を続けず、中断を内部エラーとして報告して終了する (終了状態は 128 + シグナル番号。一時ディレクトリは上の EXIT が消す)。
+# trap の処理は実行中の外部コマンドが終わってから走る。受けたシグナルは以降無視し、メッセージが 2 回出ないようにする。
+gate_signal() { # $1 = シグナル名, $2 = 終了状態
+  trap '' HUP INT TERM
+  GATE_FAILED=1
+  printf '%s\n' "$GATE_PREFIX FAIL: 内部エラー: SIG$1 を受けて中断されました (interrupted。検査は完了していません)" >&2
+  exit "$2"
+}
+trap gate_exit EXIT
+trap 'gate_signal HUP 129' HUP
+trap 'gate_signal INT 130' INT
+trap 'gate_signal TERM 143' TERM
+
+# 一時ディレクトリ (検査ツールの stderr と、パイプの代わりに使う中間ファイルなどの置き場)。
+TMPDIR_CHECK="$(mktemp -d)" || fail "内部エラー: 一時ディレクトリを作れません (mktemp が失敗しました)"
+# ---- 共有ブロックここまで ----
+
+# 以下の tool_error / gr / find_run / find_any と、ファイル名の検査の部品 (NAME_NL から nl_check まで) と、その後の symlink_check と、上の共有ブロック (fail から TMPDIR_CHECK の作成まで) は
+# tools/verify.sh の同名の定義と同じ内容 (同期して保つこと。共有ブロックは GATE_PREFIX の行だけが違う)。
 # 検査ツール自体の失敗は「違反なし」と区別する。
 #   grep の終了状態: 0 = 一致あり、1 = 一致なし、2 以上 = エラー。エラーを一致なしと同一視すると
 #   検査が黙って無効になるため、エラーは常に違反メッセージとは別の内部エラーとして fail にする。
@@ -165,7 +206,7 @@ symlink_check "シンボリックリンクの検査" "$SRC_DIR" "$SKILL_DIR/exam
 
 # src/ の実在クラス・トークン一覧 (クラスは .nv- で始まるもののみ)。
 # 抽出結果が 0 件 (grep が 1) でも一覧が空になるだけで、エラーは gr がその場で fail にする。
-# sed / sort は単独のコマンドとして実行する (失敗すれば set -e で止まる)。
+# sed / sort は単独のコマンドとして実行する (失敗すれば set -e で止まり、終了処理が内部エラーとして報告する)。
 # 読むのは通常ファイルの src/*.css だけ (x.css というディレクトリ・FIFO は grep が読めない)。リンクはファイルへのものだけで、リンク先を読む。
 SRC_CLASSES="$TMPDIR_CHECK/src-classes.txt"
 SRC_TOKENS="$TMPDIR_CHECK/src-tokens.txt"
