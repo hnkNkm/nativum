@@ -20,6 +20,9 @@
 # 検査の対象にするファイルの一覧は、何かを読む前に 0 で全て作る。その前に、木全体のエントリ (ファイル・ディレクトリ・リンク。リンク切れも) の名前を
 # 検査する (下記 tree_names_check)。空白・制御文字・glob 文字等を含む名前は一覧を未クォートで反復できず、別のファイルを検査したり黙って落としたり
 # するので、検査できない名前として fail にする (下記 UNSAFE_NAME_RE)。
+# 公式ルート (src examples skills) の下のシンボリックリンクは、通常ファイルに解決できなければならない (下記 symlink_check)。ディレクトリへのリンク・リンク切れ・
+# 解決できないリンク・特殊ファイルへのリンクは fail にする。これでルートを find -L で辿っても、循環せず、ルートの外のディレクトリへも出ないので、
+# BSD と GNU の find が同じ結果になる (find のメッセージは解釈しない)。ルートの外のリンクは辿らず、従来どおり。
 # ローカルモードの git の状態 (作業ツリー・git なし・作業ツリーの外・git の失敗) は GIT_STATE で 1 回だけ決める。リポジトリの中で git が
 # 失敗したときは「作業ツリーではない」ではなく内部エラーにする。
 #
@@ -74,7 +77,7 @@ trap 'rm -r "$TMPDIR_CHECK"' EXIT HUP INT TERM
 #   検査が黙って無効になるため、エラーは常に違反メッセージとは別の内部エラーとして fail にする。
 #   POSIX sh には pipefail が無いので、パイプの前段は中間ファイル ($TMPDIR_CHECK) へ出力して
 #   終了状態を個別に見る。fail は exit するため、gr / find_run / find_any はパイプや $( ) の中では使わない。
-#   tool_error / gr / find_run / find_any と、下記のファイル名の検査の部品 (NAME_NL から nl_check まで) は tools/check-skill-examples.sh に
+#   tool_error / gr / find_run / find_any と、下記のファイル名の検査の部品 (NAME_NL から nl_check まで) と symlink_check は tools/check-skill-examples.sh に
 #   同じ内容の複製がある。変更するときは両方を同期して保つこと。
 tool_error() { # $1 = 検査名, $2 = ツール名, $3 = 終了状態, $4 = ツールの stderr を保存したファイル
   fail "内部エラー: 検査「$1」の $2 が終了状態 $3 で失敗しました (違反の有無を判定できません): $(head -n 3 "$4" | tr '\n' ' ')"
@@ -163,18 +166,43 @@ nl_check() {
   fi
 }
 
+# symlink_check <検査名> <ルート...>: ルート (ルート自身も) の下のシンボリックリンクを、リンクを辿らずに全て列挙し (find -type l)、通常ファイルに
+# 解決できないものがあれば fail にする: ディレクトリへのリンク (ループを作れる唯一の方法)・リンク切れ・解決できないリンク (ELOOP)・FIFO 等の特殊ファイルへの
+# リンク。メッセージは 1 つ (unverifiable symlink found: <パス>)。[ -f ] はリンクを辿るが開かないので、FIFO でも止まらない。複数あれば LC_ALL=C sort の
+# 最初の 1 件を報告する (find の列挙順は実装で違う)。通れば、ルートの下にディレクトリへのリンクが無いので、find -L でも辿るのはファイルへのリンクだけである。
+# 報告するパスの名前は検査済みでなければならない: 呼び出す前に、同じルートの全てのエントリの名前を (リンクを辿らずに) 検査すること。
+SYMLINK_LIST="$TMPDIR_CHECK/symlink-list.txt"
+symlink_check() {
+  _sy_name="$1"
+  shift
+  find_run "$_sy_name (シンボリックリンクの列挙)" "$@" -type l
+  _sy_st=0
+  LC_ALL=C sort "$FIND_OUT" > "$SYMLINK_LIST" 2> "$TMPDIR_CHECK/tool.err" || _sy_st=$?
+  if [ "$_sy_st" -ne 0 ]; then
+    tool_error "$_sy_name (シンボリックリンクの整列)" sort "$_sy_st" "$TMPDIR_CHECK/tool.err"
+  fi
+  while IFS= read -r _sy_p; do
+    if [ ! -f "$_sy_p" ]; then
+      fail "unverifiable symlink found: $_sy_p"
+    fi
+  done < "$SYMLINK_LIST"
+}
+
 # tree_names_check <検査名>: 木全体のエントリの名前を、種類を問わず (ファイル・ディレクトリ・リンク。リンク切れ・ディレクトリへのリンクも)
 # 検査する。一覧を作る探索は [ -f ] で絞るので、これらは一覧に入らず、名前が検査されないままになる。次の 2 つの探索が出す全てのエントリを検査する。
-#   (A) 公式ルート src examples skills: find -L (一覧を作る探索と同じ。リンクを辿る)。
-#   (B) リポジトリ全体: リンクを辿らず、SNIFF_PRUNE を prune する (ローカルでは先頭が . の最上位エントリを全て、厳格モードでは .git だけ)。
+# どちらもリンクを辿らない (公式ルートの下にディレクトリへのリンクが無いことは、この後の symlink_check が保証する。それまでに find -L を使うと、
+# ループで find が失敗する。名前を先に検査するので、検査できない名前のリンクは symlink_check ではなくここで報告される)。
+#   (A) 公式ルート src examples skills。一覧を作る探索 (find -L) と同じエントリを出す (symlink_check が通れば)。(B) の部分集合だが、
+#       複数の違反があるときに最初に報告するパスが変わらないよう、先に検査する。
+#   (B) リポジトリ全体: SNIFF_PRUNE を prune する (ローカルでは先頭が . の最上位エントリを全て、厳格モードでは .git だけ)。
 #       ローカルで prune される先頭が . のエントリの下の追跡対象は、GIT_STATE のブロックが索引で検査する。
 # 改行は find 自身で見つけ (nl_check)、他は探索の出力に names_check をかける。(B) のパスは ./ 付きで出るが、先頭の - の規則は以降のスクリプトが
 # 使う形 (./ なし) に掛けるので、./ を外した一覧を検査する (報告するパスも ./ なし)。
 TREE_NAMES="$TMPDIR_CHECK/tree-names.txt"
 tree_names_check() {
-  nl_check "$1 (公式ルートの改行を含む名前)" -L src examples skills -path "*$NAME_NL*"
+  nl_check "$1 (公式ルートの改行を含む名前)" src examples skills -path "*$NAME_NL*"
   nl_check "$1 (リポジトリ全体の改行を含む名前)" . \( -path "$SNIFF_PRUNE" \) -prune -o -path "*$NAME_NL*" -print
-  find_run "$1 (公式ルート)" -L src examples skills
+  find_run "$1 (公式ルート)" src examples skills
   names_check "$1 (公式ルート)" "$FIND_OUT"
   find_run "$1 (リポジトリ全体)" . \( -path "$SNIFF_PRUNE" \) -prune -o -print
   while IFS= read -r _tn_p; do
@@ -184,8 +212,8 @@ tree_names_check() {
 }
 
 # scan_set <検査名> <公式ルート (空白区切り)> <find の名前条件...>: 検査対象ファイルの一覧を作る。
-#   (A) 公式ルート: find -L (ツリー内のシンボリックリンクのファイル・ディレクトリを辿る。git はリンクを保存し、
-#       ブラウザはリンク先がどこにあってもそのまま配信できるため)。結果は $SCAN_OFFICIAL。
+#   (A) 公式ルート: find -L (ツリー内のシンボリックリンクのファイルを辿る。リンクはファイルへのものだけである: 0 の symlink_check が保証する。git はリンクを
+#       保存し、ブラウザはリンク先がどこにあってもそのまま配信できるため)。結果は $SCAN_OFFICIAL。
 #   (B) リポジトリ全体: JS/TS 検査と同じ prune (PRUNE_EXPR) でリンクは辿らず、名前に合う
 #       ファイルとリンクのうち [ -f ] が真のものだけを ./ なしで $SCAN_REPO へ出す。-f はリンクを 1 回だけ辿るので、
 #       名前が .html のリンクはリンク先を読み、リンク切れ・ディレクトリへのリンクは落ちる。ルート直下に
@@ -393,10 +421,12 @@ sniff_list() {
   sort_union "$_sn_name" "$SNIFF_LIST" "$SNIFF_OFFICIAL" "$SNIFF_REPO"
 }
 
-# 0. 検査対象ファイルの一覧と、検査できないファイル名の検査。まず tree_names_check が、何かを読む前に木全体のエントリの名前を検査し、
-#    CSS・HTML・XML として解釈される文書型・内容判定・markdown の一覧は、その後ここで全て作る (リポジトリの中身を読むのは、内容判定の分類
-#    (sniff_classify) と後の検査)。不変条件: 反復する一覧の全てのパスは、使う前に名前を検査済みである。根拠:
-#      - sniff_list と md_set の (A) (src examples skills の find -L の -type f) は tree_names_check (A) の部分集合。(B) (SNIFF_PRUNE を prune し、
+# 0. 検査対象ファイルの一覧と、検査できないファイル名・シンボリックリンクの検査。まず tree_names_check が、何かを読む前に木全体のエントリの名前を
+#    (リンクを辿らずに) 検査し、次に symlink_check が公式ルートの下のリンクが全て通常ファイルに解決できることを検査する。
+#    CSS・HTML・XML として解釈される文書型・内容判定・markdown の一覧は、その後ここで全て作る (find -L を使うのはこの後だけ。リポジトリの中身を
+#    読むのは、内容判定の分類 (sniff_classify) と後の検査)。不変条件: 反復する一覧の全てのパスは、使う前に名前を検査済みである。根拠:
+#      - sniff_list と md_set の (A) (src examples skills の find -L の -type f) は tree_names_check (A) の部分集合 (リンクはファイルへのものだけなので、
+#        find -L と find は同じ名前を出す)。(B) (SNIFF_PRUNE を prune し、
 #        リンクを辿らず、-type f / -type l を [ -f ] で絞って ./ を外す) は tree_names_check (B) の部分集合。md_set の (C) は GIT_INDEX の部分集合で、
 #        索引は上の GIT_STATE のブロックが検査済み (MD_GIT は worktree のときだけ作られる)。そこで sniff_list と md_set は自分では検査しない。
 #      - scan_set の (A) は tree_names_check (A) の部分集合だが、(B) は PRUNE_EXPR を使うので、ローカルでは tree_names_check (B) が prune する
@@ -405,6 +435,7 @@ sniff_list() {
 #    以降の検査は、ここで保存した一覧を未クォートで反復してよい (名前に空白・glob 文字が無いため)。
 #    公式ルートの HTML ($HTML_OFFICIAL) の有無は 7 で判定する。
 tree_names_check "木全体のファイル名の検査"
+symlink_check "公式ルートのシンボリックリンクの検査" src examples skills
 CSS_LIST="$TMPDIR_CHECK/css-list.txt"
 HTML_OFFICIAL="$TMPDIR_CHECK/html-official.txt"
 HTML_SCAN_LIST="$TMPDIR_CHECK/html-scan-list.txt"
@@ -704,7 +735,7 @@ fi
 #   既知の過検出: コメントや文字列の中の url(https://…) / src("https://…") / image-set("https://…") 等も違反になる
 #   (行単位の検査と同じ)。data: の font を持つ @font-face も違反になる。
 #   違反が見つかったらそのファイルのパスを標準出力へ出す。
-#   探索は 0 の scan_set (上記)。リンクの循環で find が失敗したら内部エラー。
+#   探索は 0 の scan_set (上記)。公式ルートの下にディレクトリへのリンクは無い (0 の symlink_check) ので、find が循環で失敗することはない。
 #   @import の対象は .css で終わること (? / # 以降は許容)。対象は引用符付きの文字列、または url( / src( の中身
 #   (引用符付きでもよい)。取り出し (CSS_IMPORT_ANY。閉じていない場合は行末まで) と、.css で終わる形 (CSS_IMPORT_CSS)。
 #   remote と data: の対象は上の検査が先に違反にする。

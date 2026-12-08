@@ -18,8 +18,9 @@
 # 検査に使う grep / find 自体のエラー (読めないファイル・ディレクトリ等) は
 # 「違反なし」「対象なし」とみなさず、違反とは別の内部エラーメッセージで fail にする (fail closed)。
 #
-# ファイル名: 上の 2 つのディレクトリ (examples/ と references/) の下の全てのエントリ (ファイル・ディレクトリ・リンク。find と同じくリンクは辿らない) の
-# 名前は、一覧を読む前に検査する。検査できない名前は fail にする (下記。tools/verify.sh と同じ定義)。
+# ファイル名とシンボリックリンク: src/ と 2 つのディレクトリ (examples/ と references/) の下の全てのエントリ (ファイル・ディレクトリ・リンク。find と同じくリンクは辿らない) の
+# 名前と、全てのシンボリックリンクが通常ファイルに解決できること (ディレクトリへのリンク・リンク切れ・解決できないリンク・特殊ファイルへのリンクは違反) は、
+# src/ も一覧も読む前に検査する (下記。tools/verify.sh と同じ定義と規則)。名前が合っても通常ファイルでないもの (x.md というディレクトリ・FIFO) は検査対象から外す。
 set -eu
 
 cd "$(dirname "$0")/.."
@@ -35,7 +36,7 @@ fail() {
 TMPDIR_CHECK="$(mktemp -d)"
 trap 'rm -r "$TMPDIR_CHECK"' EXIT HUP INT TERM
 
-# 以下の tool_error / gr / find_run / find_any と、ファイル名の検査の部品 (NAME_NL から nl_check まで) は tools/verify.sh の同名の定義と同じ内容
+# 以下の tool_error / gr / find_run / find_any と、ファイル名の検査の部品 (NAME_NL から nl_check まで) と、その後の symlink_check は tools/verify.sh の同名の定義と同じ内容
 # (同期して保つこと)。
 # 検査ツール自体の失敗は「違反なし」と区別する。
 #   grep の終了状態: 0 = 一致あり、1 = 一致なし、2 以上 = エラー。エラーを一致なしと同一視すると
@@ -79,7 +80,7 @@ find_any() {
   [ -s "$FIND_OUT" ]
 }
 
-# 検査できないファイル名 (tools/verify.sh と同じ定義。検査するのは $SKILL_DIR/examples と $SKILL_DIR/references の下の全てのエントリ)。
+# 検査できないファイル名 (tools/verify.sh と同じ定義。検査するのは $SRC_DIR と $SKILL_DIR/examples と $SKILL_DIR/references の下の全てのエントリ)。
 # このスクリプトの一覧は 1 行 1 パスのファイルで、read -r で 1 行ずつ読み、パスは常にクォートして grep へ渡すので、空白・glob 文字・" ・ \ ・ : を
 # 含む名前でも別のファイルにはならない。扱えないのは、改行を含む名前 (一覧の 1 行が 2 つの別のパスに割れ、読めずに内部エラーになるか、
 # 両方が実在すれば黙って飛ばす) と、メッセージに出すパスの制御文字・バックスラッシュ (dash の echo が書き換える) だけである。それ以外の
@@ -125,24 +126,68 @@ nl_check() {
   fi
 }
 
+# symlink_check <検査名> <ルート...>: ルート (ルート自身も) の下のシンボリックリンクを、リンクを辿らずに全て列挙し (find -type l)、通常ファイルに
+# 解決できないものがあれば fail にする: ディレクトリへのリンク (ループを作れる唯一の方法)・リンク切れ・解決できないリンク (ELOOP)・FIFO 等の特殊ファイルへの
+# リンク。メッセージは 1 つ (unverifiable symlink found: <パス>)。[ -f ] はリンクを辿るが開かないので、FIFO でも止まらない。複数あれば LC_ALL=C sort の
+# 最初の 1 件を報告する (find の列挙順は実装で違う)。通れば、ルートの下にディレクトリへのリンクが無いので、find -L でも辿るのはファイルへのリンクだけである。
+# 報告するパスの名前は検査済みでなければならない: 呼び出す前に、同じルートの全てのエントリの名前を (リンクを辿らずに) 検査すること。
+SYMLINK_LIST="$TMPDIR_CHECK/symlink-list.txt"
+symlink_check() {
+  _sy_name="$1"
+  shift
+  find_run "$_sy_name (シンボリックリンクの列挙)" "$@" -type l
+  _sy_st=0
+  LC_ALL=C sort "$FIND_OUT" > "$SYMLINK_LIST" 2> "$TMPDIR_CHECK/tool.err" || _sy_st=$?
+  if [ "$_sy_st" -ne 0 ]; then
+    tool_error "$_sy_name (シンボリックリンクの整列)" sort "$_sy_st" "$TMPDIR_CHECK/tool.err"
+  fi
+  while IFS= read -r _sy_p; do
+    if [ ! -f "$_sy_p" ]; then
+      fail "unverifiable symlink found: $_sy_p"
+    fi
+  done < "$SYMLINK_LIST"
+}
+
 SRC_DIR="src"
 SKILL_DIR="skills/nativum-ui"
+
+# ファイル名とシンボリックリンクの検査: src/ と 2 つのディレクトリの下の全てのエントリ (種類を問わない。リンクは辿らない。一覧には入らない
+# ディレクトリ・リンク・他の拡張子のファイルも含む) の名前を検査し (改行は find 自身で見つけ、他は出力に names_check をかける)、次に全てのリンクが
+# 通常ファイルに解決できることを検査する。src/ の読み取りも、一覧を作る探索も、これより後。
+# examples/ が無いときは (リンクが指す先が無い場合は除く。それは下の symlink_check の違反)、find の失敗 (内部エラー) ではなく、従来どおり HTML が無いという違反として報告する。
+if [ ! -d "$SKILL_DIR/examples" ] && [ ! -L "$SKILL_DIR/examples" ]; then
+  fail "skill example HTML が見つかりません: $SKILL_DIR/examples"
+fi
+nl_check "ファイル名の検査 (改行を含む名前)" "$SRC_DIR" "$SKILL_DIR/examples" "$SKILL_DIR/references" -path "*$NAME_NL*"
+find_run "ファイル名の検査" "$SRC_DIR" "$SKILL_DIR/examples" "$SKILL_DIR/references"
+names_check "ファイル名の検査" "$FIND_OUT"
+symlink_check "シンボリックリンクの検査" "$SRC_DIR" "$SKILL_DIR/examples" "$SKILL_DIR/references"
 
 # src/ の実在クラス・トークン一覧 (クラスは .nv- で始まるもののみ)。
 # 抽出結果が 0 件 (grep が 1) でも一覧が空になるだけで、エラーは gr がその場で fail にする。
 # sed / sort は単独のコマンドとして実行する (失敗すれば set -e で止まる)。
+# 読むのは通常ファイルの src/*.css だけ (x.css というディレクトリ・FIFO は grep が読めない)。リンクはファイルへのものだけで、リンク先を読む。
 SRC_CLASSES="$TMPDIR_CHECK/src-classes.txt"
 SRC_TOKENS="$TMPDIR_CHECK/src-tokens.txt"
-gr "src/ のクラス抽出" -hoE '\.nv-[a-z0-9-]+' "$SRC_DIR"/*.css > "$TMPDIR_CHECK/src-classes.raw" || true
+set --
+for f in "$SRC_DIR"/*.css; do
+  if [ -f "$f" ]; then
+    set -- "$@" "$f"
+  fi
+done
+if [ "$#" -eq 0 ]; then
+  fail "$SRC_DIR/ に *.css が見つかりません"
+fi
+gr "src/ のクラス抽出" -hoE '\.nv-[a-z0-9-]+' "$@" > "$TMPDIR_CHECK/src-classes.raw" || true
 sed 's/^\.//' "$TMPDIR_CHECK/src-classes.raw" > "$TMPDIR_CHECK/src-classes.stripped"
 sort -u "$TMPDIR_CHECK/src-classes.stripped" > "$SRC_CLASSES"
-gr "src/ のトークン抽出" -hoE -- '--nv-[a-z0-9-]+' "$SRC_DIR"/*.css > "$TMPDIR_CHECK/src-tokens.raw" || true
+gr "src/ のトークン抽出" -hoE -- '--nv-[a-z0-9-]+' "$@" > "$TMPDIR_CHECK/src-tokens.raw" || true
 sort -u "$TMPDIR_CHECK/src-tokens.raw" > "$SRC_TOKENS"
 
-# examples/ 直下に *.html が 1 件以上あること (glob のみ。外部コマンドを使わない)
+# examples/ 直下に *.html (通常ファイル) が 1 件以上あること (glob のみ。外部コマンドを使わない)
 HAVE_EXAMPLE_HTML=0
 for f in "$SKILL_DIR"/examples/*.html; do
-  if [ -e "$f" ]; then
+  if [ -f "$f" ]; then
     HAVE_EXAMPLE_HTML=1
     break
   fi
@@ -155,19 +200,20 @@ if [ ! -f "$SKILL_DIR/examples/popover.html" ]; then
   fail "skill examples に popover.html がありません"
 fi
 
-# 検査対象ファイル: examples/*.html と references/**/*.md (一覧は $EXAMPLE_FILES、1 行 1 ファイル)
+# 検査対象ファイル: examples/*.html と references/**/*.md (一覧は $EXAMPLE_FILES、1 行 1 ファイル)。
+# 名前が合っても通常ファイルでないもの (x.md というディレクトリ・FIFO) は読めないので外す。リンクはファイルへのものだけで、リンク先を読み、
+# 報告するパスはリンク自身のパスである。
 find_run "検査対象ファイルの探索" "$SKILL_DIR/examples" "$SKILL_DIR/references" \( -name '*.html' -o -name '*.md' \)
-if [ ! -s "$FIND_OUT" ]; then
+EXAMPLE_FILES="$TMPDIR_CHECK/example-files.txt"
+: > "$EXAMPLE_FILES"
+while IFS= read -r f; do
+  if [ -f "$f" ]; then
+    printf '%s\n' "$f" >> "$EXAMPLE_FILES"
+  fi
+done < "$FIND_OUT"
+if [ ! -s "$EXAMPLE_FILES" ]; then
   fail "検査対象ファイルが見つかりません"
 fi
-EXAMPLE_FILES="$TMPDIR_CHECK/example-files.txt"
-cp "$FIND_OUT" "$EXAMPLE_FILES"
-
-# ファイル名の検査: 2 つのディレクトリの下の全てのエントリ (種類を問わない。上の探索と同じくリンクは辿らない。一覧には入らない
-# ディレクトリ・リンク・他の拡張子のファイルも含む) の名前を、一覧を読む前に検査する。改行は find 自身で見つけ、他は出力に names_check をかける。
-nl_check "ファイル名の検査 (改行を含む名前)" "$SKILL_DIR/examples" "$SKILL_DIR/references" -path "*$NAME_NL*"
-find_run "ファイル名の検査" "$SKILL_DIR/examples" "$SKILL_DIR/references"
-names_check "ファイル名の検査" "$FIND_OUT"
 
 CLASS_ATTRS="$TMPDIR_CHECK/class-attrs.txt"
 CLASS_RAW="$TMPDIR_CHECK/class-names.raw"
