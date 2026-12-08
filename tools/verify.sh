@@ -15,7 +15,12 @@
 # (JS 探索と同じ prune。リンクは辿らない) の和集合を対象にする (下記 scan_set)。markdown (*.md *.markdown) は、コード
 # (fenced code・inline code span) を空白にしたコピーを同じ HTML の検査にかける (下記 7b の MD_AWK / md_set)。
 # 拡張子がそれ以外のファイルは先頭を見て markup か判定し、HTML として検査する / 検査できない文書型として
-# fail にする (下記 sniff_set)。HTML・CSS の対象は NUL バイトを含んではならない (nul_check)。
+# fail にする (下記 sniff_list / sniff_classify)。HTML・CSS の対象は NUL バイトを含んではならない (nul_check)。
+#
+# 検査の対象にするファイルの一覧は、何かを読む前に 0 で全て作り、反復する前に名前を検査する。空白・制御文字・glob 文字等を含む名前は
+# 一覧を未クォートで反復できず、別のファイルを検査したり黙って落としたりするので、検査できない名前として fail にする (下記 UNSAFE_NAME_RE)。
+# ローカルモードの git の状態 (作業ツリー・git なし・作業ツリーの外・git の失敗) は GIT_STATE で 1 回だけ決める。リポジトリの中で git が
+# 失敗したときは「作業ツリーではない」ではなく内部エラーにする。
 #
 # POSIX shell + 標準Unix toolのみ。正規表現は POSIX ERE (\b や \s は使わない)。
 #
@@ -25,8 +30,10 @@ set -eu
 
 cd "$(dirname "$0")/.."
 
+# メッセージは printf で出す。echo はシェルによって (dash・macOS の /bin/sh) バックスラッシュのエスケープを解釈し、
+# ファイル名に含まれる \t や \\ が別の文字に変わって、報告するパスが実際の名前と違ってしまう。
 fail() {
-  echo "VERIFY FAIL: $1" >&2
+  printf '%s\n' "VERIFY FAIL: $1" >&2
   exit 1
 }
 
@@ -42,10 +49,10 @@ fail() {
 #   .git/ は両モードとも検査しない。git は .git/ 以下のパスを保存できないので、リポジトリ経由で
 #   そこへ内容が届くことはなく、.git/refs/heads/fix/x.js のような参照ファイルは誤検出になる。
 #   PRUNE_EXPR: JS/TS・node_modules・lockfile・scan_set (B) の全ての探索が共有する prune 条件 (find の式。単語分割して使う)。
-#   SNIFF_PRUNE: 内容判定の探索 (sniff_set (B)) の prune パターン。ローカルでは先頭が . の最上位エントリを全て
+#   SNIFF_PRUNE: 内容判定の探索 (sniff_list (B)) の prune パターン。ローカルでは先頭が . の最上位エントリを全て
 #     除外する (.omp/ .playwright-mcp/ 等のローカルのツール状態は任意のキャッシュ済みページを持ちうる。
 #     追跡対象の dot ディレクトリは厳格モードが見る。markdown だけは、ローカルでも git の索引にあるものを md_set が足す)。
-#   STRICT_MODE: 厳格モードなら 1。md_set がローカルモードだけ git を呼ぶために使う。
+#   STRICT_MODE: 厳格モードなら 1。git の状態 (下記 GIT_STATE) をローカルモードだけ決めるために使う。
 if [ "${GITHUB_ACTIONS:-}" = true ]; then
   PRUNE_EXPR='-path ./.git'
   STRICT_MODE=1
@@ -103,6 +110,56 @@ find_any() {
   [ -s "$FIND_OUT" ]
 }
 
+# 検査できないファイル名。ファイルの一覧は 1 行 1 パスのファイルで、反復するときは未クォートで展開する (単語分割と glob 展開が起きる) し、
+# パスは grep / awk / cmp 等へオペランドとして渡る。次の名前はその途中で別のパスや別のファイルになるか、黙って落ちるか、報告するパスが
+# 違ってしまう。そこで、一覧を反復する前に fail にする (names_check と nl_check。UNSAFE_NAME_RE)。
+#   - 空白 (空白・TAB・CR 等) と他の ASCII 制御文字 (1〜31・127): 単語分割で別のパスに割れる。改行は一覧の行そのものを割り、
+#     [ -f ] が両方の断片で偽になって黙って落ちる (grep では行にならないので nl_check が find 自身で見つける)。
+#   - * ? [ (glob 文字): 別のファイル名 (x[1].html → x1.html) へ展開され、別のファイルを検査してしまう。
+#   - " と \ : git ls-files は C 形式 (" で囲み、\t \" \\ にする) で出力する。行頭の " のため、先頭が . のパスの絞り込みから黙って落ちる。
+#   - : : grep -n の「パス:行番号:本文」からパスを切り出す markdown の {{ 検査が、パスと行番号を取り違える。
+#   - 先頭の - : grep / awk / cmp 等にオプションとして読まれる。
+# ' $ { } ; & ( ) + , = @ ~ # % ! < > | ` ^ と非 ASCII の文字は、引用符付きで渡せば同じファイル名のまま扱われるので許可する。
+# UNSAFE_NAME_RE は grep -E の式。制御文字はロケールに依らないよう、文字クラスではなく実際のバイトで並べる (改行は 1 行に入らないので除く)。
+NAME_NL='
+'
+NAME_CTRL="$(printf '\001\002\003\004\005\006\007\010\011\013\014\015\016\017\020\021\022\023\024\025\026\027\030\031\032\033\034\035\036\037\177')"
+UNSAFE_NAME_RE="[$NAME_CTRL *?[\"\\\\:]|^-"
+NAME_BAD="$TMPDIR_CHECK/name-bad.txt"
+NAME_FIRST="$TMPDIR_CHECK/name-first.txt"
+NAME_SHOWN="$TMPDIR_CHECK/name-shown.txt"
+
+# unverifiable_name_fail <ファイル>: ファイルの内容 (検査できないパス 1 件。改行を含むパスは複数行) を違反として報告する。
+# 制御文字と改行は ? で表すので、メッセージは 1 行になる。
+unverifiable_name_fail() {
+  _un_st=0
+  LC_ALL=C tr "$NAME_CTRL$NAME_NL" '[?*]' < "$1" > "$NAME_SHOWN" 2> "$TMPDIR_CHECK/tool.err" || _un_st=$?
+  if [ "$_un_st" -ne 0 ]; then
+    tool_error "検査できないファイル名の表示" tr "$_un_st" "$TMPDIR_CHECK/tool.err"
+  fi
+  echo >> "$NAME_SHOWN"
+  IFS= read -r _un_p < "$NAME_SHOWN"
+  _un_p="${_un_p%?}"
+  fail "unverifiable file name found: ${_un_p#./}"
+}
+
+# names_check <検査名> <一覧ファイル>: 一覧 (1 行 1 パス) に検査できない名前があれば、最初の 1 件で fail にする。
+names_check() {
+  if gr "$1 (検査できないファイル名)" -aE "$UNSAFE_NAME_RE" "$2" > "$NAME_BAD"; then
+    IFS= read -r _nc_p < "$NAME_BAD"
+    printf '%s\n' "$_nc_p" > "$NAME_FIRST"
+    unverifiable_name_fail "$NAME_FIRST"
+  fi
+}
+
+# nl_check <検査名> <find の引数...>: 一覧を作る探索と同じ引数 (ルート・prune・リンクの扱い) に -path "*改行*" を足して find を実行し、
+# 改行を含むパスが 1 件でもあれば fail にする。行単位の一覧には改行を含む名前を表せない。
+nl_check() {
+  if find_any "$@"; then
+    unverifiable_name_fail "$FIND_OUT"
+  fi
+}
+
 # scan_set <検査名> <公式ルート (空白区切り)> <find の名前条件...>: 検査対象ファイルの一覧を作る。
 #   (A) 公式ルート: find -L (ツリー内のシンボリックリンクのファイル・ディレクトリを辿る。git はリンクを保存し、
 #       ブラウザはリンク先がどこにあってもそのまま配信できるため)。結果は $SCAN_OFFICIAL。
@@ -118,8 +175,11 @@ scan_set() {
   _ss_name="$1"
   _ss_roots="$2"
   shift 2
+  nl_check "$_ss_name (公式ルートの改行を含む名前)" -L $_ss_roots -type f \( "$@" \) -path "*$NAME_NL*"
   find_run "$_ss_name (公式ルート)" -L $_ss_roots -type f \( "$@" \)
   cp "$FIND_OUT" "$SCAN_OFFICIAL"
+  nl_check "$_ss_name (リポジトリ全体の改行を含む名前)" . \( $PRUNE_EXPR \) -prune -o \
+    \( -type f -o -type l \) \( "$@" \) -path "*$NAME_NL*" -print
   find_run "$_ss_name (リポジトリ全体)" . \( $PRUNE_EXPR \) -prune -o \
     \( -type f -o -type l \) \( "$@" \) -print
   : > "$SCAN_REPO"
@@ -133,6 +193,7 @@ scan_set() {
   if [ "$_ss_st" -ne 0 ]; then
     tool_error "$_ss_name" sort "$_ss_st" "$TMPDIR_CHECK/tool.err"
   fi
+  names_check "$_ss_name" "$SCAN_LIST"
 }
 
 # sort_union <検査名> <出力> <入力...>: 入力の和集合 (LC_ALL=C sort -u) を出力へ書く。sort の失敗は内部エラー。
@@ -165,6 +226,184 @@ nul_check() {
     *) tool_error "$1" cmp "$_nc_st" "$TMPDIR_CHECK/tool.err" ;;
   esac
 }
+
+# git の状態 (ローカルモードだけ。厳格モードは git を呼ばない)。先頭が . の最上位ディレクトリにある追跡対象の markdown (md_set) と、
+# 索引のファイル名の検査が使うので、ここで 1 回だけ決める。
+#   strict   : 厳格モード。git を呼ばない。
+#   nogit    : git コマンドが無い。
+#   notrepo  : git が作業ツリーではないと答えた (git ディレクトリの中等。rev-parse が 0 で true 以外を出す)、または git が失敗し、
+#              かつ作業ディレクトリから / までのどこにも .git というエントリ (ファイル・リンク・ディレクトリ) が無く GIT_DIR も無い。
+#   worktree : git が作業ツリーだと答えた。索引の一覧 (git ls-files。追跡対象とステージ済みで、未追跡は含まない) を $GIT_INDEX へ保存する。
+#              一覧が空 (他のリポジトリの中に置いた未追跡のツリー、最初の git add の前等) でも worktree のままで、情報行を出す。
+#   git が失敗したのに .git が祖先にある (または GIT_DIR が設定されている) のは、リポジトリの中にいるのに git が答えられない状態
+#   (safe.directory による dubious ownership、壊れた設定・.git・HEAD 等)。「作業ツリーではない」と区別できず、先頭が . の
+#   追跡対象の markdown を黙って飛ばすことになるので、内部エラーにする (fail closed)。git の stderr は空行を詰めて渡す
+#   (tool_error は先頭の 3 行だけを出し、dubious ownership の対処 (git config --global --add safe.directory …) は 4 行目)。
+# 情報行 (strict 以外で、検査しない範囲があるとき) はこのブロックで 1 回だけ出す。
+GIT_STATE=strict
+GIT_INDEX="$TMPDIR_CHECK/git-index.txt"
+if [ "$STRICT_MODE" = 0 ]; then
+  if ! command -v git > /dev/null 2>&1; then
+    GIT_STATE=nogit
+    echo "git が見つからないため、先頭が . の最上位ディレクトリにある追跡対象の markdown とファイル名は検査しません (GitHub Actions の厳格モードは検査します)"
+  else
+    GIT_ANSWER="$TMPDIR_CHECK/git-answer.txt"
+    GIT_ERR="$TMPDIR_CHECK/git-err.txt"
+    GIT_ERR_SHOWN="$TMPDIR_CHECK/git-err-shown.txt"
+    _gs_st=0
+    git rev-parse --is-inside-work-tree > "$GIT_ANSWER" 2> "$GIT_ERR" || _gs_st=$?
+    if [ "$_gs_st" -eq 0 ]; then
+      _gs_ans=""
+      _gs_more=0
+      {
+        IFS= read -r _gs_ans || :
+        if IFS= read -r _gs_junk; then _gs_more=1; fi
+      } < "$GIT_ANSWER"
+      if [ "$_gs_ans" = true ] && [ "$_gs_more" -eq 0 ]; then
+        GIT_STATE=worktree
+      else
+        GIT_STATE=notrepo
+      fi
+    else
+      # git が答えられない。リポジトリの中なら内部エラー、外なら作業ツリーではない。
+      _gs_d="$(pwd -P)"
+      _gs_found=0
+      if [ -n "${GIT_DIR:-}" ]; then
+        _gs_found=1
+      fi
+      while [ "$_gs_found" -eq 0 ]; do
+        if [ -e "$_gs_d/.git" ] || [ -L "$_gs_d/.git" ]; then
+          _gs_found=1
+        elif [ -z "$_gs_d" ]; then
+          break
+        else
+          _gs_d="${_gs_d%/*}"
+        fi
+      done
+      if [ "$_gs_found" -eq 1 ]; then
+        _gs_tr=0
+        tr -s '\n' < "$GIT_ERR" > "$GIT_ERR_SHOWN" 2> "$TMPDIR_CHECK/tool.err" || _gs_tr=$?
+        if [ "$_gs_tr" -ne 0 ]; then
+          tool_error "git の状態の判定 (stderr の整形)" tr "$_gs_tr" "$TMPDIR_CHECK/tool.err"
+        fi
+        tool_error "git の状態の判定 (git rev-parse --is-inside-work-tree)" git "$_gs_st" "$GIT_ERR_SHOWN"
+      fi
+      GIT_STATE=notrepo
+    fi
+    if [ "$GIT_STATE" = notrepo ]; then
+      echo "git の作業ツリーではないため、先頭が . の最上位ディレクトリにある追跡対象の markdown とファイル名は検査しません (GitHub Actions の厳格モードは検査します)"
+    else
+      _gs_st=0
+      git -c core.quotePath=false ls-files > "$GIT_INDEX" 2> "$TMPDIR_CHECK/tool.err" || _gs_st=$?
+      if [ "$_gs_st" -ne 0 ]; then
+        tool_error "git の索引の一覧" git "$_gs_st" "$TMPDIR_CHECK/tool.err"
+      fi
+      # 索引の全ての行 (先頭が . でないパスも。git が C 形式にした行は先頭が " で、これも違反)。厳格モードでは、同じ名前を
+      # 内容判定・markdown の探索が一覧にして検査する。
+      names_check "git の索引" "$GIT_INDEX"
+      if [ ! -s "$GIT_INDEX" ]; then
+        echo "git の索引にこのツリーのファイルが無いため、先頭が . の最上位ディレクトリにある追跡対象の markdown とファイル名は検査しません (GitHub Actions の厳格モードは検査します)"
+      fi
+    fi
+  fi
+fi
+
+# md_set: markdown の検査対象を MD_LIST へ書く。scan_set / sniff_list と同じ形: (A) 公式ルート examples skills を find -L で、
+#   (B) リポジトリ全体を、内容判定 (sniff_list) と同じ prune (SNIFF_PRUNE。ローカルでは先頭が . の最上位エントリを全て除外する:
+#   .omp/ のようなローカルのツール状態は任意の markdown を持ちうる。厳格モードは .git だけ) でリンクを辿らず、[ -f ] で絞って。
+#   (C) ローカルモードで git の状態が worktree のときだけ、索引 (GIT_INDEX。追跡対象とステージ済みで、未追跡は含まない) のうち先頭が . のパスを足す。
+#   (B) の prune で .github/release-notes/ のような追跡対象の markdown が CI の厳格モードでしか検査されなくなるのを防ぐ。
+#   .omp/ 等の未追跡のツール状態は索引に無いので入らない。名前の条件は find の -iname '*.md' -o -iname '*.markdown' と同じ。
+#   [ -f ] (作業ツリーから消したファイルは落ちる) と sort -u は (B) と同じ。git は呼ばない (状態と索引は上の GIT_STATE で 1 回だけ決める)。
+#   一覧の名前は検査できる名前だけ (nl_check と names_check。索引の名前は GIT_STATE のブロックで検査済み)。
+MD_OFFICIAL="$TMPDIR_CHECK/md-official.txt"
+MD_REPO="$TMPDIR_CHECK/md-repo.txt"
+MD_LIST="$TMPDIR_CHECK/md-list.txt"
+MD_STRIPPED="$TMPDIR_CHECK/md-stripped.txt"
+MD_DOT="$TMPDIR_CHECK/md-dot.txt"
+MD_GIT="$TMPDIR_CHECK/md-git.txt"
+md_set() {
+  nl_check "markdown 検査対象の探索 (公式ルートの改行を含む名前)" -L examples skills -type f \( -iname '*.md' -o -iname '*.markdown' \) -path "*$NAME_NL*"
+  find_run "markdown 検査対象の探索 (公式ルート)" -L examples skills -type f \( -iname '*.md' -o -iname '*.markdown' \)
+  cp "$FIND_OUT" "$MD_OFFICIAL"
+  nl_check "markdown 検査対象の探索 (リポジトリ全体の改行を含む名前)" . \( -path "$SNIFF_PRUNE" \) -prune -o \
+    \( -type f -o -type l \) \( -iname '*.md' -o -iname '*.markdown' \) -path "*$NAME_NL*" -print
+  find_run "markdown 検査対象の探索 (リポジトリ全体)" . \( -path "$SNIFF_PRUNE" \) -prune -o \
+    \( -type f -o -type l \) \( -iname '*.md' -o -iname '*.markdown' \) -print
+  : > "$MD_REPO"
+  while IFS= read -r _md_p; do
+    if [ -f "$_md_p" ]; then
+      printf '%s\n' "${_md_p#./}" >> "$MD_REPO"
+    fi
+  done < "$FIND_OUT"
+  : > "$MD_GIT"
+  if [ "$GIT_STATE" = worktree ]; then
+    : > "$MD_DOT"
+    if gr "markdown 検査対象の探索 (索引の絞り込み)" -iE '^\.(md|markdown)$|^\..*\.(md|markdown)$' "$GIT_INDEX" > "$MD_DOT"; then
+      :
+    fi
+    while IFS= read -r _md_p; do
+      if [ -f "$_md_p" ]; then
+        printf '%s\n' "$_md_p" >> "$MD_GIT"
+      fi
+    done < "$MD_DOT"
+  fi
+  sort_union "markdown 検査対象の和集合" "$MD_LIST" "$MD_OFFICIAL" "$MD_REPO" "$MD_GIT"
+  names_check "markdown 検査対象" "$MD_LIST"
+}
+
+# sniff_list <検査名> <公式ルート (空白区切り)> <除外する名前条件...>: 内容判定 (7a) の対象 (除外する名前条件に合わないファイル) を
+# 探して $SNIFF_LIST へ書く。探索は scan_set と同じ形 (パスは ./ なしの形)。分類は後の sniff_classify が行う。
+SNIFF_OFFICIAL="$TMPDIR_CHECK/sniff-official.txt"
+SNIFF_REPO="$TMPDIR_CHECK/sniff-repo.txt"
+SNIFF_LIST="$TMPDIR_CHECK/sniff-list.txt"
+sniff_list() {
+  _sn_name="$1"
+  _sn_roots="$2"
+  shift 2
+  nl_check "$_sn_name (公式ルートの改行を含む名前)" -L $_sn_roots -type f ! \( "$@" \) -path "*$NAME_NL*"
+  find_run "$_sn_name (公式ルート)" -L $_sn_roots -type f ! \( "$@" \)
+  cp "$FIND_OUT" "$SNIFF_OFFICIAL"
+  nl_check "$_sn_name (リポジトリ全体の改行を含む名前)" . \( -path "$SNIFF_PRUNE" \) -prune -o \
+    \( -type f -o -type l \) ! \( "$@" \) -path "*$NAME_NL*" -print
+  find_run "$_sn_name (リポジトリ全体)" . \( -path "$SNIFF_PRUNE" \) -prune -o \
+    \( -type f -o -type l \) ! \( "$@" \) -print
+  : > "$SNIFF_REPO"
+  while IFS= read -r _sn_p; do
+    if [ -f "$_sn_p" ]; then
+      printf '%s\n' "${_sn_p#./}" >> "$SNIFF_REPO"
+    fi
+  done < "$FIND_OUT"
+  sort_union "$_sn_name" "$SNIFF_LIST" "$SNIFF_OFFICIAL" "$SNIFF_REPO"
+  names_check "$_sn_name" "$SNIFF_LIST"
+}
+
+# 0. 検査対象ファイルの一覧と、検査できないファイル名の検査。CSS・HTML・XML として解釈される文書型・内容判定・markdown の一覧を、
+#    何かを読む前にここで全て作る (リポジトリの中身を読むのは、内容判定の分類 (sniff_classify) と後の検査)。一覧を作る探索ごとに、
+#    検査できない名前を見つけたらそこで fail にする (scan_set / sniff_list / md_set の nl_check と names_check。索引の名前は上の
+#    GIT_STATE のブロック)。以降の検査は、ここで保存した一覧を未クォートで反復してよい (名前に空白・glob 文字が無いため)。
+#    公式ルートの HTML ($HTML_OFFICIAL) の有無は 7 で判定する。
+CSS_LIST="$TMPDIR_CHECK/css-list.txt"
+HTML_OFFICIAL="$TMPDIR_CHECK/html-official.txt"
+HTML_SCAN_LIST="$TMPDIR_CHECK/html-scan-list.txt"
+XML_SCAN_LIST="$TMPDIR_CHECK/xml-scan-list.txt"
+scan_set "CSS 検査対象の探索" "src examples skills" -iname '*.css'
+cp "$SCAN_LIST" "$CSS_LIST"
+scan_set "HTML 検査対象の探索" "examples skills" -iname '*.html' -o -iname '*.htm' -o -iname '*.shtml'
+cp "$SCAN_OFFICIAL" "$HTML_OFFICIAL"
+cp "$SCAN_LIST" "$HTML_SCAN_LIST"
+# 拡張子が HTML でないファイルも、先頭が markup なら HTML として検査する (7a)。除外するのは名前で扱いが決まる拡張子
+# (HTML・CSS・XML として解釈される文書型) と markdown (7b で別に検査する)。XML 宣言・サーバ側スクリプトで始まるものは 8c で fail にする。
+sniff_list "markup 判定の探索" "src examples skills" \
+  -iname '*.html' -o -iname '*.htm' -o -iname '*.shtml' -o -iname '*.css' \
+  -o -iname '*.svg' -o -iname '*.svgz' -o -iname '*.xhtml' -o -iname '*.xht' \
+  -o -iname '*.xml' -o -iname '*.xsl' -o -iname '*.xslt' \
+  -o -iname '*.md' -o -iname '*.markdown'
+scan_set "検査できない文書型の探索" "examples skills" \
+  -iname '*.svg' -o -iname '*.svgz' -o -iname '*.xhtml' -o -iname '*.xht' \
+  -o -iname '*.xml' -o -iname '*.xsl' -o -iname '*.xslt'
+cp "$SCAN_LIST" "$XML_SCAN_LIST"
+md_set
 
 # 1. Nativum Core は HTML+CSS only — JS/TS runtime file が存在しない
 #    (.git は常に、.direnv / .opencode はローカルのみ除外する。厳格モード = GitHub Actions では .git だけ。PRUNE_EXPR 参照)
@@ -443,7 +682,7 @@ fi
 #   既知の過検出: コメントや文字列の中の url(https://…) / src("https://…") / image-set("https://…") 等も違反になる
 #   (行単位の検査と同じ)。data: の font を持つ @font-face も違反になる。
 #   違反が見つかったらそのファイルのパスを標準出力へ出す。
-#   探索は scan_set (上記)。リンクの循環で find が失敗したら内部エラー。
+#   探索は 0 の scan_set (上記)。リンクの循環で find が失敗したら内部エラー。
 #   @import の対象は .css で終わること (? / # 以降は許容)。対象は引用符付きの文字列、または url( / src( の中身
 #   (引用符付きでもよい)。取り出し (CSS_IMPORT_ANY。閉じていない場合は行末まで) と、.css で終わる形 (CSS_IMPORT_CSS)。
 #   remote と data: の対象は上の検査が先に違反にする。
@@ -460,8 +699,7 @@ CSS_IMPORT_CSS="^@import$CSS_GAP($CSS_IMP_TGT_D|$CSS_IMP_TGT_S|(url|src)\\([[:sp
 CSS_IMPORTS="$TMPDIR_CHECK/css-imports.txt"
 CSS_DEC="$TMPDIR_CHECK/css-decoded.txt"
 CSS_FLAT="$TMPDIR_CHECK/css-flat.txt"
-scan_set "CSS 検査対象の探索" "src examples skills" -iname '*.css'
-CSS_FILES="$(cat "$SCAN_LIST")"
+CSS_FILES="$(cat "$CSS_LIST")"
 for f in $CSS_FILES; do
   nul_check "CSS の NUL バイト" "$f"
   decode_run "CSS のエスケープデコード" 0 1 "$f" "$CSS_DEC"
@@ -509,7 +747,7 @@ done
 #   - <? で始まる (XML 宣言・サーバ側スクリプト。どちらも検査できない) → xml。8c で fail にする。
 #   - <! または < + ASCII 英字で始まる → html。HTML の検査対象に加わり、全ての HTML 検査と nul_check を受ける。
 #   - それ以外 (<3、本文、バイナリ等) → other。無視する。
-#   探索 (sniff_set) は scan_set と同じ形: (A) 公式ルートを find -L で、(B) リポジトリ全体をリンクを辿らず
+#   探索 (sniff_list。0 で呼ぶ) は scan_set と同じ形: (A) 公式ルートを find -L で、(B) リポジトリ全体をリンクを辿らず
 #   [ -f ] で絞って。(B) の prune は SNIFF_PRUNE。先頭の読み取りは dd / tr / awk を中間ファイルで繋ぎ
 #   (パイプの前段にしない)、どれかの失敗は内部エラー。awk は LC_ALL=C で、interval 式なし (BSD awk / gawk / mawk 共通)。
 #   awk の文字列はバイトか UTF-8 の文字かが実装で違うため、バイト値の比較 (BOM) は awk に持たせない。
@@ -534,9 +772,6 @@ END {
 SNIFF_HEAD="$TMPDIR_CHECK/sniff-head.bin"
 SNIFF_NONUL="$TMPDIR_CHECK/sniff-nonul.bin"
 SNIFF_OUT="$TMPDIR_CHECK/sniff-kind.txt"
-SNIFF_OFFICIAL="$TMPDIR_CHECK/sniff-official.txt"
-SNIFF_REPO="$TMPDIR_CHECK/sniff-repo.txt"
-SNIFF_LIST="$TMPDIR_CHECK/sniff-list.txt"
 SNIFF_HTML="$TMPDIR_CHECK/sniff-html.txt"
 SNIFF_XML="$TMPDIR_CHECK/sniff-xml.txt"
 HTML_LIST="$TMPDIR_CHECK/html-list.txt"
@@ -581,23 +816,9 @@ sniff_selftest other 'plain <script>'
 sniff_selftest other '\211PNG\r\n\032\n\000\000'
 sniff_selftest other ''
 
-# sniff_set <検査名> <公式ルート (空白区切り)> <除外する名前条件...>: 内容判定の対象を探し、分類して
-# html を $SNIFF_HTML、xml を $SNIFF_XML へ書く (呼び出しごとに上書き。パスは scan_set と同じ ./ なしの形)。
-sniff_set() {
-  _sn_name="$1"
-  _sn_roots="$2"
-  shift 2
-  find_run "$_sn_name (公式ルート)" -L $_sn_roots -type f ! \( "$@" \)
-  cp "$FIND_OUT" "$SNIFF_OFFICIAL"
-  find_run "$_sn_name (リポジトリ全体)" . \( -path "$SNIFF_PRUNE" \) -prune -o \
-    \( -type f -o -type l \) ! \( "$@" \) -print
-  : > "$SNIFF_REPO"
-  while IFS= read -r _sn_p; do
-    if [ -f "$_sn_p" ]; then
-      printf '%s\n' "${_sn_p#./}" >> "$SNIFF_REPO"
-    fi
-  done < "$FIND_OUT"
-  sort_union "$_sn_name" "$SNIFF_LIST" "$SNIFF_OFFICIAL" "$SNIFF_REPO"
+# sniff_classify: 0 の sniff_list が作った $SNIFF_LIST の各ファイルを分類し、html を $SNIFF_HTML、xml を $SNIFF_XML へ書く
+# (呼び出しごとに上書き。パスは scan_set と同じ ./ なしの形)。
+sniff_classify() {
   : > "$SNIFF_HTML"
   : > "$SNIFF_XML"
   _sn_files="$(cat "$SNIFF_LIST")"
@@ -943,56 +1164,6 @@ printf '\357\273\277# t\n\n`x`\n' > "$MD_SAMPLE_IN"
 printf '\357\273\277# t\n\n`x`\n' > "$MD_SAMPLE_RAW"
 md_selftest "BOM は dead (行頭の BOM を壊さない)" ""
 
-# md_set: markdown の検査対象を MD_LIST へ書く。scan_set / sniff_set と同じ形: (A) 公式ルート examples skills を find -L で、
-#   (B) リポジトリ全体を、内容判定 (sniff_set) と同じ prune (SNIFF_PRUNE。ローカルでは先頭が . の最上位エントリを全て除外する:
-#   .omp/ のようなローカルのツール状態は任意の markdown を持ちうる。厳格モードは .git だけ) でリンクを辿らず、[ -f ] で絞って。
-#   (C) ローカルモードだけ、git の索引 (git ls-files。追跡対象とステージ済みで、未追跡は含まない) のうち先頭が . のパスを足す。
-#   (B) の prune で .github/release-notes/ のような追跡対象の markdown が CI の厳格モードでしか検査されなくなるのを防ぐ。
-#   .omp/ 等の未追跡のツール状態は索引に無いので入らない。名前の条件は find の -iname '*.md' -o -iname '*.markdown' と同じ。
-#   [ -f ] (作業ツリーから消したファイルは落ちる) と sort -u は (B) と同じ。git の作業ツリーでなければ従来どおりで、情報行を 1 つ出す。
-#   作業ツリーで git が失敗したら内部エラー。厳格モードは git を呼ばない。
-MD_OFFICIAL="$TMPDIR_CHECK/md-official.txt"
-MD_REPO="$TMPDIR_CHECK/md-repo.txt"
-MD_LIST="$TMPDIR_CHECK/md-list.txt"
-MD_STRIPPED="$TMPDIR_CHECK/md-stripped.txt"
-MD_INDEX="$TMPDIR_CHECK/md-index.txt"
-MD_DOT="$TMPDIR_CHECK/md-dot.txt"
-MD_GIT="$TMPDIR_CHECK/md-git.txt"
-md_set() {
-  find_run "markdown 検査対象の探索 (公式ルート)" -L examples skills -type f \( -iname '*.md' -o -iname '*.markdown' \)
-  cp "$FIND_OUT" "$MD_OFFICIAL"
-  find_run "markdown 検査対象の探索 (リポジトリ全体)" . \( -path "$SNIFF_PRUNE" \) -prune -o \
-    \( -type f -o -type l \) \( -iname '*.md' -o -iname '*.markdown' \) -print
-  : > "$MD_REPO"
-  while IFS= read -r _md_p; do
-    if [ -f "$_md_p" ]; then
-      printf '%s\n' "${_md_p#./}" >> "$MD_REPO"
-    fi
-  done < "$FIND_OUT"
-  : > "$MD_GIT"
-  if [ "$STRICT_MODE" = 0 ]; then
-    if git rev-parse --is-inside-work-tree > /dev/null 2>&1; then
-      _md_st=0
-      git -c core.quotePath=false ls-files > "$MD_INDEX" 2> "$TMPDIR_CHECK/tool.err" || _md_st=$?
-      if [ "$_md_st" -ne 0 ]; then
-        tool_error "markdown 検査対象の探索 (git の索引)" git "$_md_st" "$TMPDIR_CHECK/tool.err"
-      fi
-      : > "$MD_DOT"
-      if gr "markdown 検査対象の探索 (索引の絞り込み)" -iE '^\.(md|markdown)$|^\..*\.(md|markdown)$' "$MD_INDEX" > "$MD_DOT"; then
-        :
-      fi
-      while IFS= read -r _md_p; do
-        if [ -f "$_md_p" ]; then
-          printf '%s\n' "$_md_p" >> "$MD_GIT"
-        fi
-      done < "$MD_DOT"
-    else
-      echo "git の作業ツリーではないため、先頭が . の最上位ディレクトリの markdown は検査しません (GitHub Actions の厳格モードは検査します)"
-    fi
-  fi
-  sort_union "markdown 検査対象の和集合" "$MD_LIST" "$MD_OFFICIAL" "$MD_REPO" "$MD_GIT"
-}
-
 # 7. remote / 実行可能 markup が存在しない (HTML — examples/ skills/ とリポジトリ全体の全 *.html / *.htm / *.shtml)
 #    相対・同一文書の form action ("#", "/login") は許可。
 #    通常の <a href="https://..."> はランタイム資源とはみなさない。
@@ -1006,21 +1177,15 @@ md_set() {
 #    値の直後に区切りなしで続く属性 (alt="x"src=...) があっても取りこぼさない。
 #    属性値の文字参照 (href="&#104;ttps://…") は検査前にデコードする。URL パーサが削除するタブ・改行
 #    (href="ht<改行>tps://…") は、正規化コピー上のマーカーとして URL の形の検査が許容する (下記)。
-# 探索は scan_set (CSS と同じ)。一覧は $SCAN_LIST を使う ($( ) の中では fail が効かないため helper は外で呼ぶ)。
-# 一覧は引き続き未クォートで反復する (ファイル名に空白を含めない前提)。
-# official example HTML の有無は公式ルート側 ($SCAN_OFFICIAL) だけで判定する (リポジトリ全体の分は数えない)。
-scan_set "HTML 検査対象の探索" "examples skills" -iname '*.html' -o -iname '*.htm' -o -iname '*.shtml'
-if [ ! -s "$SCAN_OFFICIAL" ]; then
+# 探索は 0 の scan_set (CSS と同じ)。一覧は $HTML_SCAN_LIST を使う。
+# 一覧は引き続き未クォートで反復する (0 で、検査できない名前を弾いてあるので、空白・glob 文字を含まない)。
+# official example HTML の有無は公式ルート側 ($HTML_OFFICIAL) だけで判定する (リポジトリ全体の分は数えない)。
+if [ ! -s "$HTML_OFFICIAL" ]; then
   fail "official example HTML が見つかりません"
 fi
-# 拡張子が HTML でないファイルも、先頭が markup なら HTML として検査する (7a)。除外するのは名前で扱いが決まる拡張子
-# (HTML・CSS・XML として解釈される文書型) と markdown (7b で別に検査する)。XML 宣言・サーバ側スクリプトで始まるものは 8c で fail にする。
-sniff_set "markup 判定の探索" "src examples skills" \
-  -iname '*.html' -o -iname '*.htm' -o -iname '*.shtml' -o -iname '*.css' \
-  -o -iname '*.svg' -o -iname '*.svgz' -o -iname '*.xhtml' -o -iname '*.xht' \
-  -o -iname '*.xml' -o -iname '*.xsl' -o -iname '*.xslt' \
-  -o -iname '*.md' -o -iname '*.markdown'
-sort_union "HTML 検査対象の和集合" "$HTML_LIST" "$SCAN_LIST" "$SNIFF_HTML"
+# 拡張子が HTML でないファイルも、先頭が markup なら HTML として検査する (7a)。0 の sniff_list が作った一覧 ($SNIFF_LIST) を分類する。
+sniff_classify
+sort_union "HTML 検査対象の和集合" "$HTML_LIST" "$HTML_SCAN_LIST" "$SNIFF_HTML"
 HTML_FILES="$(cat "$HTML_LIST")"
 
 # 検査用の正規化コピーを 2 つ作る (デコードと 1 行化は上の共有定義)。
@@ -1044,9 +1209,8 @@ done
 
 # markdown (7b): コードを空白にしたコピーを、HTML のファイルと同じ手順 (デコード → 1 行化) で同じ 2 つのコピーへ追記する。
 # markdown に raw HTML は置かせない (規則 H) ので、ここで fail にする。以降の HTML 検査は、画像と destination の合成行と、
-# コードの外のテキスト (javascript: 等) を見る。探索は md_set (公式ルートと、内容判定と同じ prune のリポジトリ全体)。
-# 一覧は未クォートで反復する (ファイル名に空白を含めない前提)。
-md_set
+# コードの外のテキスト (javascript: 等) を見る。探索は 0 の md_set (公式ルートと、内容判定と同じ prune のリポジトリ全体)。
+# 一覧は未クォートで反復する (0 で、検査できない名前を弾いてあるので、空白・glob 文字を含まない)。
 MD_FILES="$(cat "$MD_LIST")"
 for f in $MD_FILES; do
   nul_check "markdown の NUL バイト" "$f"
@@ -1322,12 +1486,9 @@ fi
 #    あり、ここの grep では確実に検査できない (<svg:script> や外部実体など)。.html に埋め込んだ
 #    インライン <svg> は許可し、通常どおり検査する。拡張子が他のファイル (.md .txt .png .json 等) は、先頭が <? のときだけ対象。
 #    examples/ skills/ だけでなくリポジトリ全体が対象 (例: examples の <iframe src="../docs/x.svg"> が読む docs/ の svg)。
-# 探索は scan_set (CSS・HTML と同じ): 名前が .svg 等のリンクも、リンク先を読むため対象にする。
+# 探索は 0 の scan_set (CSS・HTML と同じ): 名前が .svg 等のリンクも、リンク先を読むため対象にする。
 #    先頭が <? のファイル (XML 宣言・サーバ側スクリプト。拡張子は問わない。7a の内容判定) は同じ扱いにする ($SNIFF_XML)。
-scan_set "検査できない文書型の探索" "examples skills" \
-  -iname '*.svg' -o -iname '*.svgz' -o -iname '*.xhtml' -o -iname '*.xht' \
-  -o -iname '*.xml' -o -iname '*.xsl' -o -iname '*.xslt'
-sort_union "検査できない文書型の和集合" "$XML_LIST" "$SCAN_LIST" "$SNIFF_XML"
+sort_union "検査できない文書型の和集合" "$XML_LIST" "$XML_SCAN_LIST" "$SNIFF_XML"
 if [ -s "$XML_LIST" ]; then
   IFS= read -r UNVERIFIABLE_PATH < "$XML_LIST"
   fail "unverifiable document type found in official examples: $UNVERIFIABLE_PATH"
