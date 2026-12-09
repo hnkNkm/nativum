@@ -19,12 +19,12 @@ Nativum (Nativum Native Web UI System) の公式Agent Skillです。HTMLとCSS�
 ## バージョン
 
 ```text
-Nativum 0.1.0
-├── nativum.css       0.1.0
-└── nativum-ui Skill  0.1.0
+Nativum 0.2.0
+├── nativum.css       0.2.0
+└── nativum-ui Skill  0.2.0
 ```
 
-CSSとSkillは**同一バージョン**でリリースされます。このSkillが参照するAPIはNativum 0.1.0のものだけです。異なるバージョンのドキュメントや例を参考にしてクラス名やトークンを推測しないこと。
+CSSとSkillは**同一バージョン**でリリースされます。このSkillが参照するAPIはNativum 0.2.0のものだけです。異なるバージョンのドキュメントや例を参考にしてクラス名やトークンを推測しないこと。
 
 ## 実装時の Decision Process
 
