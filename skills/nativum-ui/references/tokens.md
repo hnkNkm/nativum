@@ -2,20 +2,20 @@
 
 Nativum 0.2.0 の design token の正本。**このファイルに無い `--nv-*` token は存在しない。** token 名を推測して生成しない。
 
-token は `@layer nativum.tokens` の `:root` で宣言される公開 API である。ホストアプリはレイヤー外の `:root` で上書きでき、Nativum はレイヤー外の CSS を持たないため、ホストの通常宣言は常に token 層より優先される。
+token の既定値は `@layer nativum.tokens` の `:root` で宣言される公開 API である。例外は `prefers-reduced-motion: reduce` 時の `--nv-duration-fast` と `--nv-duration-normal` で、motion 層が `0.01ms` に上書きする (後述)。ホストアプリはレイヤー外の `:root` で上書きでき、Nativum はレイヤー外の CSS を持たないため、ホストの通常宣言は常に token 層より優先される。
 
 ## テーマモデル
 
-色 token は次の 4 か所で宣言される。色以外の token は `:root` の 1 か所だけである。
+色 token のうち 21 の実値は次の 4 か所で宣言される。8 つの alias (danger / success / warning の `-strong` と `-strong-hover`、`link` と `link-hover`) は `:root` だけで宣言され、テーマブロックには現れない。色以外の token は `:root` を基本とし、影と `--nv-select-icon` はテーマ別に、motion の duration 2 token は reduced-motion 時に上書きされる (後述)。
 
 | 宣言箇所 | セレクタ | 役割 |
 |---|---|---|
 | 静的ライト | `:root` | `light-dark()` 非対応環境を含む全環境のフォールバック |
 | 自動テーマ | `@supports (color: light-dark(#000, #fff))` 内の `:root` | 色 token を `light-dark()` にし、`data-theme` が無い場合に OS 設定へ追従 |
-| 強制ダーク | `:root[data-theme="dark"]` | `color-scheme: dark` と静的ダーク値。OS 設定より優先 |
-| 強制ライト | `:root[data-theme="light"]` | `color-scheme: light` と静的ライト値。OS 設定より優先 |
+| 強制ダーク | `:root[data-theme="dark"]` | `color-scheme: dark` と静的ダーク値。色は OS 設定より優先され、影とアイコンは OS ダーク時と同じ値 |
+| 強制ライト | `:root[data-theme="light"]` | `color-scheme: light` と静的ライト値。色は OS 設定より優先され、影とアイコンは OS ダーク用 media block の対象外 |
 
-`light-dark()` は `<color>` 専用である。影の token と select の矢印 (`--nv-select-icon`) は `light-dark()` で表現できないため、2 つの `data-theme` ブロックと `@media (prefers-color-scheme: dark)` の `:root:not([data-theme="light"])` で明示的に再宣言される。`data-theme` は specificity により OS 設定と `light-dark()` の自動値より優先され、`data-theme="light"` は OS ダーク用の media block から除外される。
+`light-dark()` は `<color>` 専用である。影の token と select の矢印 (`--nv-select-icon`) は `light-dark()` で表現できないため、2 つの `data-theme` ブロックと `@media (prefers-color-scheme: dark)` の `:root:not([data-theme="light"])` で明示的に再宣言される。色は `data-theme` が specificity により OS 設定と `light-dark()` の自動値より優先される。影と `--nv-select-icon` は、OS ダーク用の `:root:not([data-theme="light"])` が `:root[data-theme="dark"]` と同じ specificity で同じダーク値を持つため、`data-theme` の有無で見た目は変わらない。`data-theme="light"` は OS ダーク用の media block から除外される。
 
 ## Token 一覧
 
@@ -72,7 +72,7 @@ token は `@layer nativum.tokens` の `:root` で宣言される公開 API で�
 | `--nv-ease-standard` | `cubic-bezier(0.2, 0, 0, 1)` | 全 transition の easing |
 | `--nv-ease-emphasized` | `cubic-bezier(0.3, 0, 0.2, 1)` | override-only |
 
-`prefers-reduced-motion: reduce` では `--nv-duration-fast` と `--nv-duration-normal` が `0.01ms` に上書きされる。ホストの motion は無効化しない。
+`prefers-reduced-motion: reduce` では motion 層が `:root` の `--nv-duration-fast` と `--nv-duration-normal` を `0.01ms` に上書きする。ホストの motion は無効化しない。
 
 ### Sizing
 
@@ -138,6 +138,13 @@ token は `@layer nativum.tokens` の `:root` で宣言される公開 API で�
 | `--nv-color-link` | `var(--nv-color-primary)` | alias | link |
 | `--nv-color-link-hover` | `var(--nv-color-primary-hover)` | alias | link hover |
 | `--nv-color-selection` | `rgb(29 78 216 / 0.18)` | `rgb(124 159 255 / 0.28)` | `::selection` / `mark` |
+
+### Other
+
+色ではないが、テーマで切り替わる token。
+
+| トークン | ライト | ダーク | 用途 |
+|---|---|---|---|
 | `--nv-select-icon` | stroke が `#62626e` のデータ URI | stroke が `#9c9ca9` のデータ URI | select の矢印 |
 
 ## Alias
@@ -174,7 +181,7 @@ base の status token を上書きすると、alias を通じて danger button�
 }
 ```
 
-primary の上書きは alias を通じて link・focus ring・primary button・badge-primary・notice-info・nav の現在地に波及する。テーマ別に変える値は `:root` と `:root[data-theme="dark"]` / `:root[data-theme="light"]` の両方で宣言する。
+primary の上書きは alias を通じて link・focus ring・primary button・badge-primary・notice-info・nav の現在地に波及する。`--nv-radius-md` のような scale token は複数の component に効く。単一の対象を変えるなら `--nv-select-icon` (select の矢印) や `--nv-narrow-width` (narrow container) を使う。テーマ別に変える値は `:root` と `:root[data-theme="dark"]` / `:root[data-theme="light"]` の両方で宣言する。
 
 ## Anti-patterns
 
