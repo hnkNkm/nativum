@@ -152,7 +152,7 @@ Mostly Conventional Commits with a scope (`fix(css): …`, `docs(dialog): …`, 
 | `tools/verify.sh` | Executable form of the Security Contract, dist drift, `:where()` list identity |
 | `tools/check-skill-examples.sh` | Skill ↔ `src/` class/token sync |
 | `docs/SECURITY.md` | Normative Security Contract (also installed by `nix build`) |
-| `docs/browser-policy.md` | Core / Enhancement / Experimental classification with `src/` locations and fallbacks; agent mirror is `skills/nativum-ui/references/compatibility.md` |
+| `docs/browser-policy.md` | Human normative source for the Core / Enhancement / Experimental classification (with `src/` locations and fallbacks); the agent-canonical mirror is `skills/nativum-ui/references/compatibility.md` |
 | `skills/nativum-ui/SKILL.md` | Agent rules (MUST / MUST NOT, anti-hallucination), 参照ファイル table, and the version block |
 | `skills/nativum-ui/references/anti-patterns.md` | Unsupported components |
 | `.release/version` | Version; changing it on `main` triggers a release |
