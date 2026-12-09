@@ -56,7 +56,7 @@ Nativum のテーマはサーバーが決定する。デフォルトは `color-s
 </head>
 <body>
   <header class="nv-container">
-    <nav class="nv-nav nv-cluster-between" aria-label="Main">
+    <nav class="nv-nav nv-cluster nv-cluster-between" aria-label="Main">
       <span class="nv-cluster" style="gap: var(--nv-space-2)">
         <strong>Acme</strong>
         <a href="/dashboard">Dashboard</a>
