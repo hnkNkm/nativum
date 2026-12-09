@@ -16,3 +16,10 @@ result-*
 
 # opencode 実行環境 (Coreの成果物ではない)
 .opencode/node_modules/
+.opencode/package.json
+.opencode/package-lock.json
+.opencode/bun.lock
+.opencode/.gitignore
+
+# omp ツール状態
+.omp/

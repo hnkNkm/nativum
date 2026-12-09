@@ -74,7 +74,7 @@ Nativumのcomponent API / native interactionの土台として扱うprimitive。
 | Button | `<button>` + `:focus-visible` | transition | UA既定ボタン |
 | Forms | ネイティブ form control + `:user-invalid` / `[aria-invalid="true"]` | `accent-color` 等 | サーバー側再検証、UA既定表示 |
 | Details / Accordion | `<details>` / `<summary>` / `open` / `name` | chevron transition | `details[name]` 非対応の古い環境でも独立disclosureとして操作可能 |
-| Dialog | `<dialog>` / `<dialog open>` | `command` / `commandfor`、`@starting-style` / `allow-discrete` による enter/exit transition | `<dialog open>` + ページ内フォーム (`examples/dialog.html` フォールバック節) |
+| Dialog | `<dialog>` / `<dialog open>` | `command` / `commandfor`、`@starting-style` / `allow-discrete` による enter/exit transition、`::backdrop` フェード | `<dialog open>` + ページ内フォーム (`examples/dialog.html` フォールバック節) |
 | Popover | Popover API | `:popover-open` transition | フロー内コンテンツとして表示 |
 | Dropdown | Popover API + 通常リンク/ボタン | CSS Anchor Positioning | popoverのデフォルト配置 |
 | Navigation | `nav` / `a` / `ol` / `ul`、`aria-current="page"` | hover の背景変化 transition | 通常のリンクリスト |
