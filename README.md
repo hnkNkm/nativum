@@ -49,6 +49,20 @@ Release済みの `nativum.css` を読み込むだけです。
 
 配布方法は制限しません (Git clone / vendoring / GitHub Releases / npm / JSR / Cargo / CDN など、自由)。どの配布形式でもNativum CoreはHTML+CSSのみで、実行時依存は存在しません。npm package等で配布する場合も、中身はpassive artifactのみ (空のdependencies、install hookなし) とします。
 
+Releaseから導入する場合は、バージョンをタグで固定し、デプロイ前に配布物の整合性を検証してください (upgrade時も再検証)。`nativum.css` と `SHA256SUMS` は同じタグのReleaseから取得します。
+
+```sh
+TAG=v0.2.0   # 導入するReleaseタグ (例)
+BASE="https://github.com/hnkNkm/nativum/releases/download/$TAG"
+curl -LO "$BASE/nativum.css"
+curl -LO "$BASE/SHA256SUMS"
+sha256sum -c SHA256SUMS        # Linux
+shasum -a 256 -c SHA256SUMS    # macOS
+# 期待される出力: nativum.css: OK
+```
+
+詳細は [docs/SECURITY.md](docs/SECURITY.md) を参照してください。
+
 ## ブラウザサポート
 
 Nativum CoreのCSS primitive（Cascade Layers、`:focus-visible`、`color-scheme`、CSS Grid / Flexbox、CSS Custom Properties）は、2022年以降のモダンブラウザ（Chrome / Edge / Firefox / Safari の最新2世代程度）を前提としています。

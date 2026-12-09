@@ -65,6 +65,30 @@ Nativumをnpm等のpackage managerで配布する場合も、中身はpassive ar
 
 package managerは配送手段であり、実行時アーキテクチャではない。
 
+## ホストアプリ側での導入時検証 (vendoring)
+
+`./tools/verify.sh` はリポジトリ側 (Coreと公式example) の静的検査であり、ホストアプリが配置した `nativum.css` の同一性は検査しない。Release資産をvendorする場合は、次の整合性検証をデプロイ工程に組み込む。
+
+```sh
+# 1. バージョンをタグで固定する (浮動ブランチ・latest URLを使わない)
+TAG=v0.2.0   # 導入するReleaseタグ (例)
+BASE="https://github.com/hnkNkm/nativum/releases/download/$TAG"
+
+# 2. 同じタグのReleaseから nativum.css と SHA256SUMS を取得する
+curl -LO "$BASE/nativum.css"
+curl -LO "$BASE/SHA256SUMS"
+
+# 3. vendorディレクトリでデプロイ前に検証する
+sha256sum -c SHA256SUMS        # Linux
+shasum -a 256 -c SHA256SUMS    # macOS
+# 期待される出力: nativum.css: OK
+
+# 4. upgrade時は新しいタグで 1〜3 を再実行する
+#    (SHA256SUMSは同一リリース由来のもののみ使用する)
+```
+
+`SHA256SUMS` は `tools/build.sh` が `dist/nativum.css` から生成する (`sha256sum` 互換フォーマット、対象は `nativum.css` のみ)。検証が失敗したら配置を中止し、Supply chain改変の可能性があるため公開IssueではなくPrivate Vulnerability Reportingで報告する。
+
 ## 自動検査
 
 ```sh

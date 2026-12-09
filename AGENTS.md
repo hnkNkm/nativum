@@ -62,8 +62,8 @@ flowchart LR
 | `src/` | 8 numbered CSS sources; the only place styling changes |
 | `dist/` | Committed build output (`nativum.css`, `SHA256SUMS`). Never hand-edit |
 | `examples/` | 8 pages (`index`, `forms`, `dialog`, `popover`, `dashboard`, `login`, `settings`, `settings-dark`) linking `../dist/nativum.css`; reference implementations for `docs/patterns/` |
-| `docs/` | Human docs: `SECURITY.md`, `browser-policy.md`, `components/*.md` (13), `patterns/*.md` (4: dashboard, login-form, server-actions, settings-page) |
-| `skills/nativum-ui/` | Agent Skill: `SKILL.md`, `references/` (`principles`, `security`, `compatibility`, `anti-patterns`, `components/*.md` (13), `patterns/*.md` (4)), `examples/*.html` (6: dashboard, dialog, forms, login, popover, settings; own copies, not byte-identical to `examples/`) |
+| `docs/` | Human docs: `SECURITY.md`, `browser-policy.md`, `components/*.md` (14), `patterns/*.md` (4: dashboard, login-form, server-actions, settings-page) |
+| `skills/nativum-ui/` | Agent Skill: `SKILL.md`, `references/` (`principles`, `security`, `compatibility`, `anti-patterns`, `components/*.md` (14), `patterns/*.md` (4)), `examples/*.html` (6: dashboard, dialog, forms, login, popover, settings; own copies, not byte-identical to `examples/`) |
 | `tools/` | Four POSIX `sh` scripts: the whole toolchain |
 | `.release/version` | Single version source (read by `build.sh`, `flake.nix`, `release.yml`) |
 | `.github/` | `workflows/{ci,release}.yml`, `release-notes/v<version>.md` |

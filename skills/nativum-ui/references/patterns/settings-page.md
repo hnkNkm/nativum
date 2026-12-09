@@ -57,6 +57,32 @@
 - 保存結果のフィードバックは `nv-notice` (popoverはlight dismissで閉じるため不可)
 - 破壊的操作は `<dialog>` で確認し、実行は隠し `<form method="post">` + ボタンの `form` 属性でサーバーへPOST (`method="dialog"` はダイアログを閉じる用途のみ。`server-actions.md` 参照)
 
+## サーバー側 data-theme
+
+テーマはサーバーが決定する。デフォルトは `color-scheme: light dark` (OS設定に追従)。サーバーが
+
+```html
+<html lang="ja" data-theme="dark">
+```
+
+を出力すると、`data-theme="dark"` のトークン代入により `color-scheme` だけでなく色トークン (`--nv-color-*`) と `--nv-shadow-*` / `--nv-select-icon` まで明示的にダーク値へ切り替わる (`light-dark()` 非対応環境でも機能する)。`data-theme="light"` は逆にライト値を強制する。テーマ選択UIがある場合も通常の `<form method="post">` で送信し、サーバーが `data-theme` 付きのHTMLを再出力する。クライアント側theme switchはNativumの提供範囲ではない (ホスト側JSでの実装はホストの責務として許可)。
+
+参考実装のテーマ設定フォーム (ページ下部に置く):
+
+```html
+<form action="/settings/theme" method="post">
+  <div class="nv-field">
+    <label for="theme">Theme</label>
+    <select id="theme" name="theme">
+      <option value="system" selected>System</option>
+      <option value="light">Light</option>
+      <option value="dark">Dark</option>
+    </select>
+  </div>
+  <button class="nv-primary" type="submit">Save theme</button>
+</form>
+```
+
 ## Nativum外の実装境界
 
 - フォームの受け取り・検証・保存はサーバー側 (`method="post"` の通常送信)

@@ -44,11 +44,15 @@
 ```html
 <nav aria-label="Pagination">
   <ul class="nv-pagination">
-    <li><a href="/page/1">Prev</a></li>
+    <li><a href="/page/4">Prev</a></li>
     <li><a href="/page/1">1</a></li>
-    <li><span aria-current="page">2</span></li>
-    <li><a href="/page/3">3</a></li>
-    <li><a href="/page/3">Next</a></li>
+    <li><span aria-hidden="true">…</span></li>
+    <li><a href="/page/4">4</a></li>
+    <li><span aria-current="page">5</span></li>
+    <li><a href="/page/6">6</a></li>
+    <li><span aria-hidden="true">…</span></li>
+    <li><a href="/page/10">10</a></li>
+    <li><a href="/page/6">Next</a></li>
   </ul>
 </nav>
 ```
@@ -71,7 +75,7 @@
 
 - `nv-nav` — 横並びのナビゲーションバー（`flex-wrap` + `aria-current="page"` のアクティブ表示）。リンクスタイルは `.nv-nav > a` と `.nv-nav > .nv-cluster a` のみ。ネストした `[popover] a` / `.nv-dropdown a` には適用しない
 - `nv-breadcrumb` — パンくずリスト（`<ol>` に付与。項目間の `/` 区切りをCSSで描画）
-- `nv-pagination` — ページネーション（`<ul>` に付与。現在ページは `<span aria-current="page">`）
+- `nv-pagination` — ページネーション（`<ul>` に付与。現在ページは `<span aria-current="page">`。とび値の省略はリンクにしない `<span>` で表し、装飾的な `…` には `aria-hidden="true"` を付与する。`aria-current` を持たない `<span>` は自動的に muted 色になる（`src/60-components.css` の `.nv-pagination span:not([aria-current])`））
 - `nv-toolbar` — スタイル付きボタングループのバー（`role="toolbar"` は付けない。名前が必要なら `<nav class="nv-toolbar" aria-label="...">` を使う）
 
 レイアウト補助として `nv-cluster` / `nv-cluster-between`（ナビとコンテンツの両端配置）、`nv-stack-sm` を併用できる。
