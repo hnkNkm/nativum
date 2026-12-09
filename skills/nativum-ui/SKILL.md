@@ -75,6 +75,7 @@ Explain that Nativum does not provide this behavior
 | `references/principles.md` | 実装を始める前。Nativumの4原則の行動指針 |
 | `references/security.md` | HTML/CSSを生成した後。Security Contractの確認 |
 | `references/compatibility.md` | 高度なCSS機能を使う判断をしたとき。Core / Enhancement / Experimentalの分類 |
+| `references/tokens.md` | CSS変数を参照・上書きするとき。テーマ、alias、override-only の正本 |
 | `references/anti-patterns.md` | 実装がUnsupported componentに該当しないか疑わしいとき。negative specification |
 | `references/components/*.md` | 個別コンポーネントの公式markup・クラス・フォールバックを確認するとき |
 | `references/components/layout.md` | レイアウト (stack / cluster / grid / container) を使うとき |
