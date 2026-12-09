@@ -56,9 +56,9 @@ Enhancement は「利用可能なら UI・positioning・motion を改善する�
 | Container Queries（`@container`） | **v0.2.1 の `src/` では未使用**。方針として「Nativum の responsive design は viewport だけでなく Container Queries を積極的に利用する」としているが、v0.2.1 では `.nv-grid` の `--nv-grid-min`（`minmax` + `auto-fit`）グリッドがコンテナ幅追従の役割を代替している | 使用していないためフォールバック不要。今後のバージョンで導入する場合は必ず Enhancement として扱う。具体的なcomponent需要が出るまでdeferする |
 | `accent-color` | `src/50-forms.css`（`input[type="checkbox"]` / `input[type="radio"]` / `input[type="range"]` / `progress`） | ブラウザ既定のアクセントカラーで描画される。`meter` は `accent-color` の対象外で、low / high / optimumのzone色はUA既定 |
 | `::file-selector-button` | `src/50-forms.css`（`input[type="file"]::file-selector-button`） | 未対応環境では内側のボタンがネイティブ表示になる。file input本体は動作する |
-| `position: sticky`（table header） | `src/60-components.css`（`.nv-table-sticky thead th`） | headerは通常どおりtableと一緒にスクロールする。`.nv-table-scroll` は横スクロールを維持する |
+| `position: sticky`（table header） | `src/60-components.css`（`.nv-table-sticky thead tr:first-child th`） | 1行目のみ固定。非対応時はheaderが通常どおりtableと一緒にスクロールする。`.nv-table-scroll` は横スクロールを維持する |
 | `forced-colors` | `src/50-forms.css`（selectのネイティブ矢印復帰）、`src/60-components.css`（button / card / dialog / `[aria-current="page"]` の下線） | 非対応環境では通常のauthor color。対応環境でも強制されたsystem colorを上書きしない |
-| `prefers-contrast: more` | `src/20-tokens.css`（`--nv-color-border-strong: #6b6b78`） | 非対応環境は既定のborder color。color schemeやレイアウトは変えない |
+| `prefers-contrast: more` | `src/20-tokens.css`（`--nv-color-border-strong: #6b6b78`） | 非対応環境は既定のborder color。form control / buttonの強い境界線のみを対象にし、すべてのUI境界を3:1にするものではない |
 | `light-dark()` | `src/20-tokens.css`（`@supports` ガード内のカラートークン `--nv-color-*` の `light-dark()` 値。ガード外に静的なライト値フォールバックを宣言） | 未対応環境では `@supports (color: light-dark(#000, #fff))` ガードが偽となり、`:root` に宣言した静的なライト値が適用される。テキスト・背景は UA 既定色ではなく Nativum のライト配色で維持される。`color-scheme` による form control の配色はそのまま機能する。例外としてサーバーが `<html data-theme="dark">` を強制した場合は `:root[data-theme="dark"]` の静的ダーク値が `light-dark()` の有無に関わらず適用される（mixed-theme: OS がライトでもページは Nativum ダーク配色 + `color-scheme: dark` の form control で描画される）。レンダリング例は `examples/settings-dark.html` |
 | `text-wrap: balance` / `text-wrap: pretty` | `src/30-base.css`（`h1`–`h6` / `p`） | 通常の折り返しにフォールバック |
 | `dvh`（`max-height: 80dvh`） | `src/60-components.css`（`dialog`） | 宣言が無視され `max-height` 指定なし。`overflow: auto` により内容はスクロール可能 |

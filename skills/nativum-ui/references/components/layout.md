@@ -78,6 +78,7 @@
 - Flexbox / Grid のみ。CSSなしでは通常のブロックフローで縦に並ぶ
 - `--nv-grid-min` 未設定でもデフォルト (`16rem`) でグリッドが機能する
 - `nv-shell` はCSS Grid非対応でも `nav` → `main` のブロックフローで表示され、内容・リンク・フォームは動作する
+- 印刷時は `nv-shell` が1列のblockになり、直接の子の `nav` は非表示になる。`aside` は内容を保持する
 
 ## Anti-patterns
 

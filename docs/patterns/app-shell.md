@@ -88,6 +88,7 @@
 
 - CSS Grid非対応では、`nav` → `main` の通常ブロックフローで縦に並ぶ。内容・リンク・フォームはすべて動作する。
 - narrowでは1列になり、sidebarがmainの上に来る。`order` による視覚順の変更はしないため、DOM順とtab順は一致したままである。
+- 印刷時は `.nv-shell` が1列のblockになり、直接の子の `nav` は非表示になる。`aside` は内容を保持する。印刷したくない `aside` はホストのprint CSSで隠す。
 - JavaScriptは不要。off-canvasの開閉、focus trap、`aria-expanded` の手動同期はNativumの範囲外とする。
 
 ## アンチパターン

@@ -49,9 +49,9 @@
 - `fieldset[disabled]` はグループ全体を非活性化（fieldset の opacity 低下。操作はネイティブの `disabled` で止まる）
 - `<select>` は単一選択（`:not([multiple]):not([size])`）のみ `appearance: none` + トークン `--nv-select-icon` のデータURI矢印で描画される。`forced-colors: active` では `appearance: auto` + `background-image: none` に戻し、ネイティブの矢印を使う
 - checkbox / radio / range / progress は `accent-color` でテーマ色になる。`meter` は `accent-color` の適用対象外で、low / high / optimum のzone色はブラウザ既定のまま
-- file input はネイティブのコントロールを隠さず、`::file-selector-button` だけをNativumのbutton相当の見た目にする
+- file input はネイティブのコントロールを隠さず、`::file-selector-button` だけをNativumのbutton相当の見た目にする。外側のfield境界と内側のbutton境界は意図した入れ子であり、二重のfield borderではない
 - `<datalist>` の候補popupはブラウザが描画する。CSSでのstylingは行わない
-- `<output>` は計算結果・操作結果の出力に使い、ブラウザのlive regionとして更新を通知する
+- `<output>` はサーバーがレンダリングした計算結果・操作結果を表示する。ブラウザはlive regionとして扱うが、Nativumは値の自動更新を行わない。クライアント側で更新する場合はホストアプリのJSが必要で、その場合だけlive regionの更新通知が起こり得る
 - `<search>` は検索フォームのlandmark。対応環境では `<search>`、非対応環境では `<form role="search">` を使う
 
 ## Accessibility
@@ -64,7 +64,7 @@
 - 検証をバイパスするためだけに `novalidate` を付与しない（サーバー側検証との二重化は `aria-invalid` で表現する）
 - file input は `<label for>` で関連付ける。ネイティブコントロールを `display: none` にして独自ボタンで置き換えない
 - `<datalist>` は候補の補助であり、必須選択には `<select>` を使う。候補popupはzoom・high contrast・スクリーンリーダー対応がブラウザ依存である
-- `<output>` は暗黙の `role="status"` を持つ。更新内容は短いテキストにし、リンクやボタンなどのinteractive要素を中に入れない
+- `<output>` は暗黙の `role="status"` を持つ。サーバーが出力した値を短いテキストで表示し、リンクやボタンなどのinteractive要素を中に入れない。range input等と並べても、JSなしでは値は自動更新されない
 - `<search>` を使う場合は `<form>` を中に置き、検索結果は `<search>` の外の `main` に置く。`<search>` と `role="search"` を二重に付けない
 
 ## Progressive enhancements
@@ -83,7 +83,7 @@
 - `--nv-select-icon` データURIは `src/20-tokens.css` に焼き込まれており、外部依存はない
 - `<search>` 非対応環境では、`<form role="search">` または通常の `<form>` にフォールバックする。検索フォームの送信自体はどの環境でも動作する
 - `<datalist>` 非対応または候補popupが使えない環境でも、inputは通常のテキスト入力として機能する。サーバー側で値を受け取れる
-- `<output>` のlive region通知はブラウザ依存である。更新が通知されなくても、出力テキストは通常のコンテンツとして読める
+- `<output>` のlive region通知はブラウザ依存である。Nativumは値を自動更新しないため、表示はサーバー再レンダリング時の静的な値である。更新が通知されなくても、出力テキストは通常のコンテンツとして読める
 - file inputの内側ボタンのstylingが使えなくても、ネイティブのファイル選択UIで操作できる
 
 ## Examples
@@ -199,5 +199,6 @@ File input（ネイティブUIを隠さない）:
 - file inputを `display: none` にして独自のボタン＋labelで置き換える（ネイティブのファイル選択UIとキーボード操作を失う）
 - `<datalist>` を必須選択の `<select>` 代わりに使う（候補外の値も入力でき、popupのstyling・AT対応もブラウザ依存）
 - `<output>` をtoastやbadgeの代わりに使う（live regionの更新通知は補助であり、持続的な状態表示は `nv-notice` を使う）
+- range input等の値が `<output>` に自動反映されると期待する（NativumはJSを持たない。サーバー再レンダリングかホストJSが必要）
 - `<search>` の中に検索結果を置く（`<search>` は検索UIのlandmarkであり、結果は `main` に置く）
 - custom combobox（text input + 自作popup + JS filtering）をNativum componentとして実装する（Unsupported。`<select>` / `<datalist>` を使う）

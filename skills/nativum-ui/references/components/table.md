@@ -37,7 +37,7 @@
 
 - `nv-table-striped` — 奇数行の背景色 (ゼブラ表示)
 - `nv-table-scroll` — 横スクロールラッパー (`overflow-x: auto`。幅制限内でテーブルがはみ出す場合に使用)
-- `nv-table-sticky` — `nv-table-scroll` と併用する修飾クラス。wrapperを `max-height: 70vh` + `overflow-y: auto` にし、`thead th` を `position: sticky` で固定する。長いtableの列見出しを保つ
+- `nv-table-sticky` — `nv-table-scroll` と併用する修飾クラス。wrapperを `max-height: 70vh` + `overflow-y: auto` にし、`thead` の1行目（`thead tr:first-child th`）を `position: sticky` で固定する。長いtableの列見出しを保つ
 
 ```html
 <div class="nv-table-scroll nv-table-sticky"
@@ -49,13 +49,13 @@
 </div>
 ```
 
-カード内に置く場合は `nv-card` を併用できる。`nv-table-sticky` は `nv-table-scroll` がbase classであり、単独では使わない。
+カード内に置く場合は `nv-card` を併用できる。`nv-table-sticky` は `nv-table-scroll` がbase classであり、単独では使わない。複数行の `thead` は1行目のみ固定し、2行目以降は通常配置になる。複数行すべてを同時に固定する機能は提供しない。
 
 ## 動作 (ネイティブのinteraction)
 
 - テーブル自体に独自のインタラクションはない。行のhoverハイライトのみ
 - 横スクロールは `nv-table-scroll` のネイティブスクロール
-- `nv-table-sticky` はwrapper内の縦スクロールに追従して `thead th` を固定する。`scroll-padding-block-start` により、Tab移動した行がheaderの下に隠れない
+- `nv-table-sticky` はwrapper内の縦スクロールに追従して `thead` の1行目を固定する。`scroll-padding-block-start` により、Tab移動した行がheaderの下に隠れない
 - セル内にリンク・ボタン・バッジ (`nv-badge` 等) をネイティブ要素のまま置ける
 
 ## アクセシビリティ

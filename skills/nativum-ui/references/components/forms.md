@@ -67,9 +67,9 @@
 - `fieldset[disabled]` でグループ全体を非活性化
 - select は `appearance: none` + `--nv-select-icon` データURI矢印。`forced-colors: active` では `appearance: auto` + `background-image: none` に戻る
 - checkbox / radio / range / progress は `accent-color` でテーマ色になる。`meter` は `accent-color` の対象外で、zone色はブラウザ既定
-- file input はネイティブのコントロールを隠さず、`::file-selector-button` だけをbutton相当の見た目にする
+- file input はネイティブのコントロールを隠さず、`::file-selector-button` だけをbutton相当の見た目にする。外側のfield境界と内側のbutton境界は意図した入れ子であり、二重のfield borderではない
 - `<datalist>` の候補popupはブラウザが描画し、CSSでのstylingはしない
-- `<output>` は暗黙の `role="status"` を持つlive region。更新内容は短いテキストにする
+- `<output>` はサーバーがレンダリングした値を表示する。暗黙の `role="status"` を持つが、Nativumは値を自動更新しない。クライアント側で更新する場合はホストJSが必要
 - `<search>` は検索フォームのlandmark。対応環境では `<search>`、非対応環境では `<form role="search">` を使う
 
 ## フォールバック
@@ -79,7 +79,7 @@
 - select の矢印はデータURIのため外部依存なし
 - `<search>` 非対応環境では `<form role="search">` または通常のformにフォールバックする
 - `<datalist>` の候補popupが使えなくても、inputは通常のテキスト入力として機能する
-- `<output>` のlive region通知はブラウザ依存。通知されなくても出力テキストは読める
+- `<output>` のlive region通知はブラウザ依存。Nativumは値を自動更新しないため、表示はサーバー再レンダリング時の静的な値である。通知されなくても出力テキストは読める
 - file inputの内側ボタンのstylingが使えなくても、ネイティブのファイル選択UIで操作できる
 
 ## Anti-patterns
@@ -91,6 +91,7 @@
 - file inputを `display: none` にして独自ボタン+labelで置き換える
 - `<datalist>` を必須選択の `<select>` 代わりに使う
 - `<output>` をtoast / badgeの代わりに使う (持続的な状態は `nv-notice`)
+- range input等の値が `<output>` に自動反映されると期待する (NativumはJSを持たない。サーバー再レンダリングかホストJSが必要)
 - `<search>` の中に検索結果を置く (結果は `main` に置く)
 - custom combobox (text input + 自作popup + JS filtering) をNativum componentとして実装する
 

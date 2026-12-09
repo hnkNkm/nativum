@@ -96,6 +96,7 @@
 
 - `src/40-layout.css` の `@layer nativum.layout` に定義された静的ルールのみで、追加のprogressive enhancementは持たない
 - `--nv-grid-min` はCSSカスタムプロパティであり、グリッド単位で上書きできる
+- `nv-shell` は印刷時に `nativum.print` 層で1列のblockになり、直接の子の `nav` は非表示になる。`aside` は内容を保持する
 
 ## Fallback behavior
 

@@ -18,6 +18,8 @@
   <link rel="stylesheet" href="nativum.css">
 </head>
 <body>
+  <a href="#main">本文へスキップ</a>
+
   <header class="nv-container" style="padding-block: 1rem">
     <nav class="nv-nav nv-cluster nv-cluster-between" aria-label="Main">
       <span class="nv-cluster" style="gap: var(--nv-space-2)">
@@ -44,7 +46,16 @@
     </nav>
   </header>
 
-  <main class="nv-container nv-stack-lg" style="padding-block: 1rem 4rem">
+  <div class="nv-container nv-shell" style="padding-block: 1rem 4rem">
+    <nav aria-label="Dashboard sections">
+      <div class="nv-stack-sm">
+        <a href="#metrics">メトリクス</a>
+        <a href="#team">チーム</a>
+        <a href="#workspace">ワークスペース設定</a>
+      </div>
+    </nav>
+
+    <main id="main" class="nv-stack-lg">
     <section class="nv-cluster nv-cluster-between">
       <div class="nv-stack-sm">
         <h1 style="margin-block-end: 0">ダッシュボード</h1>
@@ -56,7 +67,7 @@
       </div>
     </section>
 
-    <section class="nv-grid" aria-label="Metrics">
+    <section id="metrics" class="nv-grid" aria-label="Metrics">
       <article class="nv-card nv-stack-sm">
         <span class="nv-text-muted" style="font-size: var(--nv-font-size-sm)">プロジェクト</span>
         <strong style="font-size: var(--nv-font-size-3xl)">24</strong>
@@ -105,7 +116,7 @@
         </form>
       </article>
 
-      <article class="nv-card">
+      <article id="team" class="nv-card">
         <div class="nv-cluster-between nv-cluster">
           <h2 style="font-size: var(--nv-font-size-xl)">チーム</h2>
           <span class="nv-badge">メンバー 4</span>
@@ -147,7 +158,7 @@
       </article>
     </section>
 
-    <section class="nv-stack-sm">
+    <section id="workspace" class="nv-stack-sm">
       <h2 style="font-size: var(--nv-font-size-xl)">ワークスペース設定</h2>
       <div class="nv-accordion">
         <details open>
@@ -182,7 +193,8 @@
         <li><a href="/history?page=3">次へ</a></li>
       </ul>
     </nav>
-  </main>
+    </main>
+  </div>
 
   <dialog id="settings">
     <header>

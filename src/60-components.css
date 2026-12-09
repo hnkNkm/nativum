@@ -151,11 +151,16 @@
     border-spacing: 0;
   }
 
-  .nv-table-sticky thead th {
+  .nv-table-sticky thead tr:first-child th {
     position: sticky;
     inset-block-start: 0;
     z-index: 1;
     background-color: var(--nv-color-surface);
+  }
+
+  /* 複数行headerは1行目のみ固定する。2行目以降は通常配置に戻す */
+  .nv-table-sticky thead tr:not(:first-child) th {
+    position: static;
   }
 
   /* ============================================================
@@ -554,7 +559,7 @@
       background-color: Canvas;
     }
 
-    .nv-nav > a[aria-current="page"],
+    .nv-nav a[aria-current="page"],
     .nv-breadcrumb li[aria-current="page"],
     .nv-pagination span[aria-current="page"] {
       text-decoration: underline;

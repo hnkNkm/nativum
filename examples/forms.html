@@ -66,7 +66,6 @@
         <div class="nv-field">
           <label for="slider">Volume</label>
           <input id="slider" name="slider" type="range" min="0" max="100" value="40">
-          <output id="volume-output" for="slider">40</output>
         </div>
 
         <fieldset>
@@ -113,6 +112,15 @@
         <label for="disk">Disk usage</label>
         <meter id="disk" min="0" max="100" value="80" low="70" high="90" optimum="20">80%</meter>
       </div>
+    </section>
+
+    <section>
+      <h2>Server-rendered output</h2>
+      <p class="nv-text-muted">
+        サーバーが計算した値を表示する。Nativumはクライアント側で自動更新しない。
+      </p>
+      <label for="order-total">Total</label>
+      <output id="order-total">¥1,200</output>
     </section>
 
     <section>

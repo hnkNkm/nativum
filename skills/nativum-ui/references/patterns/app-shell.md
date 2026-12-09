@@ -80,6 +80,7 @@ CSSの骨格:
 - `minmax(0, 1fr)` で、main内の長いtableやcodeがgrid列を押し広げないようにする
 - narrowではsidebarがmainの上に来る。`order` で視覚順を変えない
 - off-canvasの開閉、focus trap、`aria-expanded` の手動同期は行わない
+- 印刷時は `.nv-shell` が1列のblockになり、直接の子の `nav` は非表示になる。`aside` は内容を保持する
 
 ## Nativum外の実装境界
 
