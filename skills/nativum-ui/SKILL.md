@@ -78,6 +78,7 @@ Explain that Nativum does not provide this behavior
 | `references/tokens.md` | CSS変数を参照・上書きするとき。テーマ、alias、override-only の正本 |
 | `references/anti-patterns.md` | 実装がUnsupported componentに該当しないか疑わしいとき。negative specification |
 | `references/components/*.md` | 個別コンポーネントの公式markup・クラス・フォールバックを確認するとき |
+| `references/components/base.md` | リセット・見出し・リンク・コード等の自動スタイルを確認するとき (クラス不要) |
 | `references/components/layout.md` | レイアウト (stack / cluster / grid / container) を使うとき |
 | `references/components/card.md` | カードで自己完結コンテンツをまとめるとき |
 | `references/components/badge.md` | 状態ラベル (ステータス・件数) を表示するとき |
