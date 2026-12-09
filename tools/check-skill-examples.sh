@@ -22,6 +22,10 @@
 # ファイル名とシンボリックリンク: src/ と 2 つのディレクトリ (examples/ と references/) の下の全てのエントリ (ファイル・ディレクトリ・リンク。find と同じくリンクは辿らない) の
 # 名前と、シンボリックリンクが 1 つも無いこと (リンク先が何であっても違反。リンク先はリポジトリの内容ではなく、ゲートを走らせる環境が決めるため) は、
 # src/ も一覧も読む前に検査する (下記。tools/verify.sh と同じ定義と規則)。名前が合っても通常ファイルでないもの (x.md というディレクトリ・FIFO) は検査対象から外す。
+# 違反の報告: 最初の違反で止まらず、全ての違反を報告して終わる (違反 1 件 = 標準エラーへ 1 行の「EXAMPLES FAIL: <メッセージ>」。下の共有ブロックの violation)。
+#   存在しないクラス・トークンは、ファイルごと・名前ごとに 1 行 (検査の順: クラスを全ファイル、トークンを全ファイル)。1 つの検査の報告は VIOLATION_CAP (20) 行までで、
+#   超えた分は「<メッセージ>: (N more not shown)」の 1 行にまとめる。違反が 1 件でもあれば、最後に終了状態 1 で終わり、「EXAMPLES OK」は出さない。ファイル名とシンボリックリンクの
+#   段階は、その段階の違反を全て報告してから止まる (gate_end)。対象が見つからない状態 (examples/・src/*.css・検査対象ファイルが無い) と内部エラー (ツールの失敗・シグナル等) は従来どおり直ちに止まる。
 set -eu
 
 # ロケール: 検査は全てバイト単位で行う。呼び出し元のロケールに任せると、macOS (BSD) の grep は UTF-8 ロケールで不正な UTF-8 のバイト列を含む行を黙って
@@ -35,18 +39,69 @@ cd "$(dirname "$0")/.."
 # このスクリプトの失敗メッセージの接頭辞 (下の共有ブロックが使う。tools/verify.sh と違うのはこの 1 行だけ)。
 GATE_PREFIX=EXAMPLES
 
-# ---- ここから共有ブロック (fail・終了処理・シグナル・一時ディレクトリの作成。tools/verify.sh と同じ内容。同期して保つこと) ----
+# ---- ここから共有ブロック (fail・violation・終了処理・シグナル・一時ディレクトリの作成。tools/verify.sh と同じ内容。同期して保つこと) ----
 # メッセージは printf で出す。echo はシェルによって (dash・macOS の /bin/sh) バックスラッシュのエスケープを解釈し、
 # ファイル名に含まれる \t や \\ が別の文字に変わって、報告するパスが実際の名前と違ってしまう。
-# GATE_FAILED は、fail が (または下の gate_signal が) 既にメッセージを出したことを終了処理に伝える。
+# fail は致命的な条件 (内部エラー・検査を続けられない状態) だけに使う: メッセージを出して直ちに終了する。
+# violation は違反 1 件を報告して戻る (検査は続ける)。同じメッセージ行は 2 度出さない (別の検査が同じファイルを同じメッセージで報告することがある)。
+# gate_end は、違反が 1 件でもあれば終了状態 1 で終わる (検査の最後と、続けると誤りになる段階の終わりで呼ぶ。終了処理に内部エラーを出させない)。
+# GATE_FAILED は、fail が (または gate_end / 下の gate_signal が) 既にメッセージを出したことを終了処理に伝える。
 GATE_FAILED=0
+GATE_VIOLATED=0
+GATE_NL='
+'
+GATE_SEEN="$GATE_NL"
 fail() {
   GATE_FAILED=1
   printf '%s\n' "$GATE_PREFIX FAIL: $1" >&2
   exit 1
 }
 
-# 終了処理 (EXIT)。終了状態が 0 でなく、fail も gate_signal も出していないのは、fail を通らないコマンド (cp・cat・sed・sort・mktemp・build.sh の起動・リダイレクト等) が
+violation() {
+  case "$GATE_SEEN" in
+    *"$GATE_NL$1$GATE_NL"*) return 0 ;;
+  esac
+  GATE_SEEN="$GATE_SEEN$1$GATE_NL"
+  GATE_VIOLATED=1
+  printf '%s\n' "$GATE_PREFIX FAIL: $1" >&2
+}
+
+gate_end() {
+  if [ "$GATE_VIOLATED" -ne 0 ]; then
+    GATE_FAILED=1
+    exit 1
+  fi
+}
+
+# violation_list <メッセージ> <一覧ファイル> [full]: 一覧 (1 行 1 件) を 1 件ずつ violation で報告する。1 つの検査の報告は VIOLATION_CAP 行まで
+# (VIOLATION_CAP は 1 か所): 超えた分は「<メッセージ>: (N more not shown)」の 1 行にまとめる。既定では 1 行が場所 (パスや "<パス>:<行>") で、報告は "<メッセージ>: <その行>"。
+# 第 3 引数 full を付けると 1 行がそのままメッセージで、<メッセージ> は超えた分の行だけに使う。空の一覧は何も出さない。
+VIOLATION_CAP=20
+violation_list() {
+  _vl_n=0
+  while [ "$_vl_n" -lt "$VIOLATION_CAP" ] && IFS= read -r _vl_p; do
+    if [ "${3:-}" = full ]; then
+      violation "$_vl_p"
+    else
+      violation "$1: $_vl_p"
+    fi
+    _vl_n=$((_vl_n + 1))
+  done < "$2"
+  if [ "$_vl_n" -ge "$VIOLATION_CAP" ]; then
+    _vl_st=0
+    wc -l < "$2" > "$TMPDIR_CHECK/violation-count.txt" 2> "$TMPDIR_CHECK/tool.err" || _vl_st=$?
+    if [ "$_vl_st" -ne 0 ]; then
+      tool_error "違反の件数の数え上げ" wc "$_vl_st" "$TMPDIR_CHECK/tool.err"
+    fi
+    IFS= read -r _vl_total < "$TMPDIR_CHECK/violation-count.txt"
+    _vl_more=$((_vl_total - _vl_n))
+    if [ "$_vl_more" -gt 0 ]; then
+      violation "$1: ($_vl_more more not shown)"
+    fi
+  fi
+}
+
+# 終了処理 (EXIT)。終了状態が 0 でなく、fail も gate_end も gate_signal も出していないのは、fail を通らないコマンド (cp・cat・sed・sort・mktemp・build.sh の起動・リダイレクト等) が
 # set -e でスクリプトを止めたということなので、メッセージなしで終わらせず内部エラーとして報告する (終了状態は変わらない)。成功 (0) のときと、メッセージを出した後は何も出さない。
 # 一時ディレクトリは rm -rf で消す (既に無くてもエラーを出さない)。
 TMPDIR_CHECK=""
@@ -77,7 +132,7 @@ trap 'gate_signal TERM 143' TERM
 TMPDIR_CHECK="$(mktemp -d)" || fail "内部エラー: 一時ディレクトリを作れません (mktemp が失敗しました)"
 # ---- 共有ブロックここまで ----
 
-# 以下の tool_error / gr / find_run / find_any と、ファイル名の検査の部品 (NAME_NL から nl_check まで) と、その後の symlink_check と、上の共有ブロック (fail から TMPDIR_CHECK の作成まで) は
+# 以下の tool_error から symlink_report まで (検査ツールの部品・ファイル名の検査の部品・シンボリックリンクの検査の部品) と、上の共有ブロック (fail から TMPDIR_CHECK の作成まで) は
 # tools/verify.sh の同名の定義と同じ内容 (同期して保つこと。共有ブロックは GATE_PREFIX の行だけが違う)。
 # 検査ツール自体の失敗は「違反なし」と区別する。
 #   grep の終了状態: 0 = 一致あり、1 = 一致なし、2 以上 = エラー。エラーを一致なしと同一視すると
@@ -121,59 +176,98 @@ find_any() {
   [ -s "$FIND_OUT" ]
 }
 
-# 検査できないファイル名 (tools/verify.sh と同じ定義。検査するのは $SRC_DIR と $SKILL_DIR/examples と $SKILL_DIR/references の下の全てのエントリ)。
-# このスクリプトの一覧は 1 行 1 パスのファイルで、read -r で 1 行ずつ読み、パスは常にクォートして grep へ渡すので、空白・glob 文字・" ・ \ ・ : を
-# 含む名前でも別のファイルにはならない。扱えないのは、改行を含む名前 (一覧の 1 行が 2 つの別のパスに割れ、読めずに内部エラーになるか、
-# 両方が実在すれば黙って飛ばす) と、メッセージに出すパスの制御文字・バックスラッシュ (dash の echo が書き換える) だけである。それ以外の
-# * ? [ " \ : 先頭の - まで弾くのは、「検査できるファイル名」の定義を tools/verify.sh (ゲートでは先に走り、同じ名前を弾く) と 1 つに保つため。
-# 空白・他の ASCII 制御文字・改行・* ? [ " \ : と、先頭の - が対象で、制御文字は ? で表す。
+# 検査できないファイル名。ファイルの一覧は 1 行 1 パスのファイルで、(tools/verify.sh は) 反復するときに未クォートで展開する (単語分割と glob 展開が起きる) し、
+# (tools/check-skill-examples.sh は) read -r で 1 行ずつ読む。パスは grep / awk / cmp 等へオペランドとして渡る。次の名前はその途中で別のパスや別のファイルになるか、
+# 黙って落ちるか、報告するパスが違ってしまう。そこで、一覧を反復する前に違反として報告し、そこで止まる (names_check・nl_check・names_report。UNSAFE_NAME_RE)。
+#   - 空白 (空白・TAB・CR 等) と他の ASCII 制御文字 (1〜31・127): 単語分割で別のパスに割れる。改行は一覧の行そのものを割り、
+#     [ -f ] が両方の断片で偽になって黙って落ちる (grep では行にならないので nl_check が find 自身で見つける)。
+#   - * ? [ (glob 文字): 別のファイル名 (x[1].html → x1.html) へ展開され、別のファイルを検査してしまう。
+#   - " と \ : git ls-files は C 形式 (" で囲み、\t \" \\ にする) で出力する。行頭の " のため、先頭が . のパスの絞り込みから黙って落ちる。
+#   - : : grep -n の「パス:行番号:本文」からパスを切り出す markdown の {{ 検査が、パスと行番号を取り違える。
+#   - 先頭の - : grep / awk / cmp 等にオプションとして読まれる。
+# ' $ { } ; & ( ) + , = @ ~ # % ! < > | ` ^ と非 ASCII の文字は、引用符付きで渡せば同じファイル名のまま扱われるので許可する。
 # UNSAFE_NAME_RE は grep -E の式。制御文字はロケールに依らないよう、文字クラスではなく実際のバイトで並べる (改行は 1 行に入らないので除く)。
+# 報告は検査できない名前を全て (NAMES_ALL へ集め、names_report が LC_ALL=C 順・重複なしで 1 件ずつ出す)。制御文字と改行は ? で表すので、メッセージは 1 行になる
+# (表示が同じ別の名前は 1 行にまとまる)。NAMES_COVERED は、同じファイルを別の形で既に報告した名前 (git が C 形式にした索引の名前に対する、木の探索の ? の形) で、報告から外す。
 NAME_NL='
 '
 NAME_CTRL="$(printf '\001\002\003\004\005\006\007\010\011\013\014\015\016\017\020\021\022\023\024\025\026\027\030\031\032\033\034\035\036\037\177')"
 UNSAFE_NAME_RE="[$NAME_CTRL *?[\"\\\\:]|^-"
 NAME_BAD="$TMPDIR_CHECK/name-bad.txt"
-NAME_FIRST="$TMPDIR_CHECK/name-first.txt"
 NAME_SHOWN="$TMPDIR_CHECK/name-shown.txt"
+NAME_NL_LIST="$TMPDIR_CHECK/name-nl-list.txt"
+NAMES_ALL="$TMPDIR_CHECK/names-all.txt"
+NAMES_SORTED="$TMPDIR_CHECK/names-sorted.txt"
+NAMES_SHOWN="$TMPDIR_CHECK/names-shown.txt"
+NAMES_COVERED="$TMPDIR_CHECK/names-covered.txt"
+: > "$NAMES_ALL"
+: > "$NAMES_COVERED"
 
-# unverifiable_name_fail <ファイル>: ファイルの内容 (検査できないパス 1 件。改行を含むパスは複数行) を違反として報告する。
-# 制御文字と改行は ? で表すので、メッセージは 1 行になる。
-unverifiable_name_fail() {
-  _un_st=0
-  LC_ALL=C tr "$NAME_CTRL$NAME_NL" '[?*]' < "$1" > "$NAME_SHOWN" 2> "$TMPDIR_CHECK/tool.err" || _un_st=$?
-  if [ "$_un_st" -ne 0 ]; then
-    tool_error "検査できないファイル名の表示" tr "$_un_st" "$TMPDIR_CHECK/tool.err"
+# names_add <一覧ファイル>: 一覧 (1 行 1 パス。改行は呼び出し側が ? に直してある) の各パスを、報告する形 (制御文字は ?、先頭の ./ は外す) にして NAMES_ALL へ追記する。
+names_add() {
+  _na_st=0
+  LC_ALL=C tr "$NAME_CTRL" '[?*]' < "$1" > "$NAME_SHOWN" 2> "$TMPDIR_CHECK/tool.err" || _na_st=$?
+  if [ "$_na_st" -ne 0 ]; then
+    tool_error "検査できないファイル名の表示" tr "$_na_st" "$TMPDIR_CHECK/tool.err"
   fi
-  echo >> "$NAME_SHOWN"
-  IFS= read -r _un_p < "$NAME_SHOWN"
-  _un_p="${_un_p%?}"
-  fail "unverifiable file name found: ${_un_p#./}"
+  while IFS= read -r _na_p; do
+    printf '%s\n' "${_na_p#./}"
+  done < "$NAME_SHOWN" >> "$NAMES_ALL"
 }
 
-# names_check <検査名> <一覧ファイル>: 一覧 (1 行 1 パス) に検査できない名前があれば、最初の 1 件で fail にする。
+# names_check <検査名> <一覧ファイル>: 一覧 (1 行 1 パス) の検査できない名前を全て NAMES_ALL へ足す。
 names_check() {
   if gr "$1 (検査できないファイル名)" -aE "$UNSAFE_NAME_RE" "$2" > "$NAME_BAD"; then
-    IFS= read -r _nc_p < "$NAME_BAD"
-    printf '%s\n' "$_nc_p" > "$NAME_FIRST"
-    unverifiable_name_fail "$NAME_FIRST"
+    names_add "$NAME_BAD"
   fi
 }
 
-# nl_check <検査名> <find の引数...>: 一覧を作る探索と同じ引数 (ルート・prune・リンクの扱い) に -path "*改行*" を足して find を実行し、
-# 改行を含むパスが 1 件でもあれば fail にする。行単位の一覧には改行を含む名前を表せない。
+# nl_check <検査名> <find の式...>: 一覧を作る探索と同じ引数 (ルート・prune・リンクの扱い) に -path "*改行*" を足した式 (出力の指定は付けない) で find を実行し、
+# 改行を含むパスを全て NAMES_ALL へ足す。行単位の一覧には改行を含む名前を表せないので、find が 1 件ごとに NUL で終えて出力し (-exec printf '%s\0')、
+# NUL を行の区切りに、名前の中の改行を ? にする。
 nl_check() {
-  if find_any "$@"; then
-    unverifiable_name_fail "$FIND_OUT"
+  _nl_name="$1"
+  shift
+  find_run "$_nl_name" "$@" -exec printf '%s\0' {} +
+  if [ -s "$FIND_OUT" ]; then
+    _nl_st=0
+    LC_ALL=C tr '\000\n' '\n?' < "$FIND_OUT" > "$NAME_NL_LIST" 2> "$TMPDIR_CHECK/tool.err" || _nl_st=$?
+    if [ "$_nl_st" -ne 0 ]; then
+      tool_error "$_nl_name (改行を含む名前の整形)" tr "$_nl_st" "$TMPDIR_CHECK/tool.err"
+    fi
+    names_add "$NAME_NL_LIST"
   fi
 }
 
-# symlink_check <検査名> <find の引数...>: find の引数 (ルート。ルートの下の一部を除くときは `. \( -path ./.git \) -prune -o` のように式を前に付ける) の下に
-# シンボリックリンクが 1 つでもあれば fail にする。リンク先が何であっても (通常ファイルでも) 違反である: git はリンク先のパスの文字列だけを保存し、リンク先は
+# names_report: NAMES_ALL に集めた検査できない名前を、LC_ALL=C 順・重複なし (NAMES_COVERED の名前は除く) で 1 件ずつ報告する。
+names_report() {
+  if [ -s "$NAMES_ALL" ]; then
+    _nr_st=0
+    LC_ALL=C sort -u "$NAMES_ALL" > "$NAMES_SORTED" 2> "$TMPDIR_CHECK/tool.err" || _nr_st=$?
+    if [ "$_nr_st" -ne 0 ]; then
+      tool_error "検査できないファイル名の整列" sort "$_nr_st" "$TMPDIR_CHECK/tool.err"
+    fi
+    if [ -s "$NAMES_COVERED" ]; then
+      if gr "検査できないファイル名の重複の除外" -vxFf "$NAMES_COVERED" "$NAMES_SORTED" > "$NAMES_SHOWN"; then
+        :
+      fi
+      violation_list "unverifiable file name found" "$NAMES_SHOWN"
+    else
+      violation_list "unverifiable file name found" "$NAMES_SORTED"
+    fi
+  fi
+}
+
+# symlink_check <検査名> <find の引数...>: find の引数 (ルート。ルートの下の一部を除くときは `. \( -path ./.git \) -prune -o` のように式を前に付ける) の下の
+# シンボリックリンクを全て SYMLINKS_ALL へ足す。リンク先が何であっても (通常ファイルでも) 違反である: git はリンク先のパスの文字列だけを保存し、リンク先は
 # ゲートを走らせる環境が決める (リポジトリの外のファイル・ディレクトリ、.git の中、リンク切れ、環境ごとに違う /etc/hosts 等) ので、リポジトリの内容として検査できない。
-# 列挙はリンクを辿らない (find -type l -print。ルート自身がリンクでも出る) ので、ループや FIFO でも find は止まらない。複数あれば LC_ALL=C sort の最初の 1 件を報告する
-# (find の列挙順は実装で違う)。メッセージは 1 つ (unverifiable symlink found: <パス>。先頭の ./ は外す)。
+# 列挙はリンクを辿らない (find -type l -print。ルート自身がリンクでも出る) ので、ループや FIFO でも find は止まらない。symlink_report が LC_ALL=C 順・重複なしで
+# 1 件ずつ報告する (find の列挙順は実装で違う)。メッセージは 1 つ (unverifiable symlink found: <パス>。先頭の ./ は外す)。
 # 報告するパスの名前は検査済みでなければならない: 呼び出す前に、同じルートの全てのエントリの名前を (リンクを辿らずに) 検査すること。
 SYMLINK_LIST="$TMPDIR_CHECK/symlink-list.txt"
+SYMLINKS_ALL="$TMPDIR_CHECK/symlinks-all.txt"
+SYMLINKS_SORTED="$TMPDIR_CHECK/symlinks-sorted.txt"
+: > "$SYMLINKS_ALL"
 symlink_check() {
   _sy_name="$1"
   shift
@@ -183,10 +277,20 @@ symlink_check() {
   if [ "$_sy_st" -ne 0 ]; then
     tool_error "$_sy_name (シンボリックリンクの整列)" sort "$_sy_st" "$TMPDIR_CHECK/tool.err"
   fi
-  _sy_p=""
-  IFS= read -r _sy_p < "$SYMLINK_LIST" || :
-  if [ -n "$_sy_p" ]; then
-    fail "unverifiable symlink found: ${_sy_p#./}"
+  while IFS= read -r _sy_p; do
+    printf '%s\n' "${_sy_p#./}"
+  done < "$SYMLINK_LIST" >> "$SYMLINKS_ALL"
+}
+
+# symlink_report: SYMLINKS_ALL に集めたリンクのパスを、LC_ALL=C 順・重複なしで 1 件ずつ報告する。
+symlink_report() {
+  if [ -s "$SYMLINKS_ALL" ]; then
+    _sr_st=0
+    LC_ALL=C sort -u "$SYMLINKS_ALL" > "$SYMLINKS_SORTED" 2> "$TMPDIR_CHECK/tool.err" || _sr_st=$?
+    if [ "$_sr_st" -ne 0 ]; then
+      tool_error "シンボリックリンクの整列 (重複の除去)" sort "$_sr_st" "$TMPDIR_CHECK/tool.err"
+    fi
+    violation_list "unverifiable symlink found" "$SYMLINKS_SORTED"
   fi
 }
 
@@ -194,16 +298,20 @@ SRC_DIR="src"
 SKILL_DIR="skills/nativum-ui"
 
 # ファイル名とシンボリックリンクの検査: src/ と 2 つのディレクトリの下の全てのエントリ (種類を問わない。リンクは辿らない。一覧には入らない
-# ディレクトリ・リンク・他の拡張子のファイルも含む) の名前を検査し (改行は find 自身で見つけ、他は出力に names_check をかける)、次にリンクが 1 つも無いことを
-# 検査する。src/ の読み取りも、一覧を作る探索も、これより後。
-# examples/ が無いときは (examples がリンクのときは除く。それは下の symlink_check の違反)、find の失敗 (内部エラー) ではなく、従来どおり HTML が無いという違反として報告する。
+# ディレクトリ・リンク・他の拡張子のファイルも含む) の名前を検査し (改行は find 自身で見つけ、他は出力に names_check をかける。全て報告して止まる)、次にリンクを全て報告して止まる。
+# src/ の読み取りも、一覧を作る探索も、これより後。
+# examples/ が無いときは (examples がリンクのときは除く。それは下の symlink_check の違反)、find の失敗 (内部エラー) ではなく、従来どおり HTML が無いという致命的な状態として報告する。
 if [ ! -d "$SKILL_DIR/examples" ] && [ ! -L "$SKILL_DIR/examples" ]; then
   fail "skill example HTML が見つかりません: $SKILL_DIR/examples"
 fi
 nl_check "ファイル名の検査 (改行を含む名前)" "$SRC_DIR" "$SKILL_DIR/examples" "$SKILL_DIR/references" -path "*$NAME_NL*"
 find_run "ファイル名の検査" "$SRC_DIR" "$SKILL_DIR/examples" "$SKILL_DIR/references"
 names_check "ファイル名の検査" "$FIND_OUT"
+names_report
+gate_end
 symlink_check "シンボリックリンクの検査" "$SRC_DIR" "$SKILL_DIR/examples" "$SKILL_DIR/references"
+symlink_report
+gate_end
 
 # src/ の実在クラス・トークン一覧 (クラスは .nv- で始まるもののみ)。
 # 抽出結果が 0 件 (grep が 1) でも一覧が空になるだけで、エラーは gr がその場で fail にする。
@@ -239,7 +347,7 @@ if [ "$HAVE_EXAMPLE_HTML" -eq 0 ]; then
 fi
 
 if [ ! -f "$SKILL_DIR/examples/popover.html" ]; then
-  fail "skill examples に popover.html がありません"
+  violation "skill examples に popover.html がありません"
 fi
 
 # 検査対象ファイル: examples/*.html と references/**/*.md (一覧は $EXAMPLE_FILES、1 行 1 ファイル)。
@@ -262,6 +370,10 @@ CLASS_NAMES="$TMPDIR_CHECK/class-names.txt"
 TOKEN_VARS="$TMPDIR_CHECK/token-vars.txt"
 TOKEN_RAW="$TMPDIR_CHECK/token-names.raw"
 TOKEN_NAMES="$TMPDIR_CHECK/token-names.txt"
+CLASS_VIOLATIONS="$TMPDIR_CHECK/class-violations.txt"
+TOKEN_VIOLATIONS="$TMPDIR_CHECK/token-violations.txt"
+: > "$CLASS_VIOLATIONS"
+: > "$TOKEN_VIOLATIONS"
 
 while IFS= read -r f; do
   # class="..." と class='...' の両方から nv- クラスを抽出 (散文の nv-* は対象外)。
@@ -272,7 +384,7 @@ while IFS= read -r f; do
   sort -u "$CLASS_RAW" > "$CLASS_NAMES"
   while IFS= read -r cls; do
     if ! gr "class の実在確認: $cls" -qx -- "$cls" "$SRC_CLASSES"; then
-      fail "$f が存在しないクラスを参照しています: $cls"
+      printf '%s\n' "$f が存在しないクラスを参照しています: $cls" >> "$CLASS_VIOLATIONS"
     fi
   done < "$CLASS_NAMES"
 
@@ -282,9 +394,13 @@ while IFS= read -r f; do
   sort -u "$TOKEN_RAW" > "$TOKEN_NAMES"
   while IFS= read -r tok; do
     if ! gr "トークンの実在確認: $tok" -qx -- "$tok" "$SRC_TOKENS"; then
-      fail "$f が存在しないトークンを参照しています: $tok"
+      printf '%s\n' "$f が存在しないトークンを参照しています: $tok" >> "$TOKEN_VIOLATIONS"
     fi
   done < "$TOKEN_NAMES"
 done < "$EXAMPLE_FILES"
+# 検査ごとに (クラス、トークンの順)、全てのファイルの違反を、ファイルの順・名前の順に報告する。
+violation_list "skill の examples / references が存在しないクラスを参照しています" "$CLASS_VIOLATIONS" full
+violation_list "skill の examples / references が存在しないトークンを参照しています" "$TOKEN_VIOLATIONS" full
 
+gate_end
 echo "EXAMPLES OK — skill の examples / references のクラス・トークンは src/ と整合しています"

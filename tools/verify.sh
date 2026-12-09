@@ -19,14 +19,14 @@
 #
 # 検査の対象にするファイルの一覧は、何かを読む前に 0 で全て作る。その前に、木全体のエントリ (ファイル・ディレクトリ・リンク。リンク切れも) の名前を
 # 検査する (下記 tree_names_check)。空白・制御文字・glob 文字等を含む名前は一覧を未クォートで反復できず、別のファイルを検査したり黙って落としたり
-# するので、検査できない名前として fail にする (下記 UNSAFE_NAME_RE)。
-# 検査する木にシンボリックリンクがあってはならない: 公式ルート (src examples skills) の下は、リンク先が何であっても (通常ファイルでも) fail にする (下記 symlink_check)。
-# 厳格モードは木全体 (.git を除く) を同じ規則で検査する。ローカルモードで git の作業ツリーなら、索引のパス (追跡対象とステージ済み) がディスク上でリンクなら fail にする
-# (下記 index_symlink_check。公式ルートの外の未追跡のリンクは見ない)。git はリンク先のパスの文字列しか保存せず、リンク先はゲートを走らせる環境が決める
+# するので、検査できない名前として全て報告して止まる (下記 UNSAFE_NAME_RE)。
+# 検査する木にシンボリックリンクがあってはならない: 公式ルート (src examples skills) の下は、リンク先が何であっても (通常ファイルでも) 違反にする (下記 symlink_check)。
+# 厳格モードは木全体 (.git を除く) を同じ規則で検査する。ローカルモードで git の作業ツリーなら、索引のパス (追跡対象とステージ済み) がディスク上でリンクなら違反にする
+# (下記 index_shape_check。公式ルートの外の未追跡のリンクは見ない)。git はリンク先のパスの文字列しか保存せず、リンク先はゲートを走らせる環境が決める
 # (リポジトリの外のファイル・ディレクトリ、.git の中、リンク切れ、環境ごとに違うファイル) ので、リンク先はリポジトリの内容として検査できない。
 # 公式ルートの下にリンクが無いので、ルートを find -L で辿っても辿るリンクは無く、循環せず、BSD と GNU の find が同じ結果になる (find のメッセージは解釈しない)。
 # 同じ理由 (検査した内容と git が配る内容を一致させる) で、.gitmodules という名前のエントリ (submodule。actions/checkout は取得しない) と、.gitattributes という名前のエントリ
-# (working-tree-encoding・export-subst・filter 等で、作業ツリーや git archive のバイトが blob と違う) も fail にする (下記 forbidden_entry_check。ローカルの作業ツリーでは索引の gitlink も)。
+# (working-tree-encoding・export-subst・filter 等で、作業ツリーや git archive のバイトが blob と違う) も違反にする (下記 forbidden_entry_check。ローカルの作業ツリーでは索引の gitlink も)。
 # ローカルモードの git の状態 (作業ツリー・作業ツリーの外・git の失敗) は GIT_STATE で 1 回だけ決める。リポジトリの中で git が失敗したとき、
 # または git コマンドが無いときは「作業ツリーではない」ではなく内部エラーにする (git が必要。厳格モードは git を呼ばない)。
 #
@@ -35,6 +35,14 @@
 # 検査に使う grep / find 自体のエラー (不正な正規表現・読めないファイル等) は
 # 「違反なし」とみなさず、違反とは別の内部エラーメッセージで fail にする (fail closed)。fail を通らない他のコマンドの失敗と、
 # シグナルによる中断も、メッセージなしで終わらせず内部エラーとして報告する (下の共有ブロック)。
+# 違反の報告: 検査は最初の違反で止まらず、全ての違反を報告して終わる (違反 1 件 = 標準エラーへ 1 行の「VERIFY FAIL: <メッセージ>」。下の共有ブロックの violation)。
+#   単位は (検査, ファイル): 違反したファイルは検査ごとに 1 回、検査の順に報告し、検査の中ではファイル一覧 (LC_ALL=C 順) の順に並べる。ファイルの場所を持たない検査の
+#   メッセージの末尾には ": <パス>" を足し、markdown の行規則 (raw HTML・テンプレート・属性リスト) は "<パス>:<行>" (ファイルごとに最初の 1 件) を足す。
+#   1 つの検査の報告は VIOLATION_CAP (20) 行までで、超えた分は「<メッセージ>: (N more not shown)」の 1 行にまとめる。ファイルの場所を持たない検査 (dist drift・
+#   package.json・:where() の一覧) のメッセージは従来どおり。違反が 1 件でもあれば、最後に終了状態 1 で終わり、「VERIFY OK」は出さない。
+#   続けると誤りになる段階は、その段階の違反を全て報告してから止まる (gate_end): (1) 検査できないファイル名 (一覧を信用できない)、(2) シンボリックリンク・submodule・
+#   .gitattributes (読む内容が git の配る内容と違う。この順)、(3) 一覧に載った後の探索で見つかった検査できない名前 (scan_set)。NUL バイトのファイルは報告し、内容の検査から外して続ける。
+#   内部エラー (ツールの失敗・自己テストの不一致・シグナル・fail を通らないコマンドの失敗) は従来どおり直ちに止まる。
 set -eu
 
 # ロケール: 検査は全てバイト単位で行う。呼び出し元のロケールに任せると、macOS (BSD) の grep は UTF-8 ロケールで不正な UTF-8 のバイト列を含む行を黙って
@@ -48,18 +56,69 @@ cd "$(dirname "$0")/.."
 # このスクリプトの失敗メッセージの接頭辞 (下の共有ブロックが使う。tools/check-skill-examples.sh と違うのはこの 1 行だけ)。
 GATE_PREFIX=VERIFY
 
-# ---- ここから共有ブロック (fail・終了処理・シグナル・一時ディレクトリの作成。tools/check-skill-examples.sh と同じ内容。同期して保つこと) ----
+# ---- ここから共有ブロック (fail・violation・終了処理・シグナル・一時ディレクトリの作成。tools/check-skill-examples.sh と同じ内容。同期して保つこと) ----
 # メッセージは printf で出す。echo はシェルによって (dash・macOS の /bin/sh) バックスラッシュのエスケープを解釈し、
 # ファイル名に含まれる \t や \\ が別の文字に変わって、報告するパスが実際の名前と違ってしまう。
-# GATE_FAILED は、fail が (または下の gate_signal が) 既にメッセージを出したことを終了処理に伝える。
+# fail は致命的な条件 (内部エラー・検査を続けられない状態) だけに使う: メッセージを出して直ちに終了する。
+# violation は違反 1 件を報告して戻る (検査は続ける)。同じメッセージ行は 2 度出さない (別の検査が同じファイルを同じメッセージで報告することがある)。
+# gate_end は、違反が 1 件でもあれば終了状態 1 で終わる (検査の最後と、続けると誤りになる段階の終わりで呼ぶ。終了処理に内部エラーを出させない)。
+# GATE_FAILED は、fail が (または gate_end / 下の gate_signal が) 既にメッセージを出したことを終了処理に伝える。
 GATE_FAILED=0
+GATE_VIOLATED=0
+GATE_NL='
+'
+GATE_SEEN="$GATE_NL"
 fail() {
   GATE_FAILED=1
   printf '%s\n' "$GATE_PREFIX FAIL: $1" >&2
   exit 1
 }
 
-# 終了処理 (EXIT)。終了状態が 0 でなく、fail も gate_signal も出していないのは、fail を通らないコマンド (cp・cat・sed・sort・mktemp・build.sh の起動・リダイレクト等) が
+violation() {
+  case "$GATE_SEEN" in
+    *"$GATE_NL$1$GATE_NL"*) return 0 ;;
+  esac
+  GATE_SEEN="$GATE_SEEN$1$GATE_NL"
+  GATE_VIOLATED=1
+  printf '%s\n' "$GATE_PREFIX FAIL: $1" >&2
+}
+
+gate_end() {
+  if [ "$GATE_VIOLATED" -ne 0 ]; then
+    GATE_FAILED=1
+    exit 1
+  fi
+}
+
+# violation_list <メッセージ> <一覧ファイル> [full]: 一覧 (1 行 1 件) を 1 件ずつ violation で報告する。1 つの検査の報告は VIOLATION_CAP 行まで
+# (VIOLATION_CAP は 1 か所): 超えた分は「<メッセージ>: (N more not shown)」の 1 行にまとめる。既定では 1 行が場所 (パスや "<パス>:<行>") で、報告は "<メッセージ>: <その行>"。
+# 第 3 引数 full を付けると 1 行がそのままメッセージで、<メッセージ> は超えた分の行だけに使う。空の一覧は何も出さない。
+VIOLATION_CAP=20
+violation_list() {
+  _vl_n=0
+  while [ "$_vl_n" -lt "$VIOLATION_CAP" ] && IFS= read -r _vl_p; do
+    if [ "${3:-}" = full ]; then
+      violation "$_vl_p"
+    else
+      violation "$1: $_vl_p"
+    fi
+    _vl_n=$((_vl_n + 1))
+  done < "$2"
+  if [ "$_vl_n" -ge "$VIOLATION_CAP" ]; then
+    _vl_st=0
+    wc -l < "$2" > "$TMPDIR_CHECK/violation-count.txt" 2> "$TMPDIR_CHECK/tool.err" || _vl_st=$?
+    if [ "$_vl_st" -ne 0 ]; then
+      tool_error "違反の件数の数え上げ" wc "$_vl_st" "$TMPDIR_CHECK/tool.err"
+    fi
+    IFS= read -r _vl_total < "$TMPDIR_CHECK/violation-count.txt"
+    _vl_more=$((_vl_total - _vl_n))
+    if [ "$_vl_more" -gt 0 ]; then
+      violation "$1: ($_vl_more more not shown)"
+    fi
+  fi
+}
+
+# 終了処理 (EXIT)。終了状態が 0 でなく、fail も gate_end も gate_signal も出していないのは、fail を通らないコマンド (cp・cat・sed・sort・mktemp・build.sh の起動・リダイレクト等) が
 # set -e でスクリプトを止めたということなので、メッセージなしで終わらせず内部エラーとして報告する (終了状態は変わらない)。成功 (0) のときと、メッセージを出した後は何も出さない。
 # 一時ディレクトリは rm -rf で消す (既に無くてもエラーを出さない)。
 TMPDIR_CHECK=""
@@ -122,7 +181,7 @@ fi
 #   検査が黙って無効になるため、エラーは常に違反メッセージとは別の内部エラーとして fail にする。
 #   POSIX sh には pipefail が無いので、パイプの前段は中間ファイル ($TMPDIR_CHECK) へ出力して
 #   終了状態を個別に見る。fail は exit するため、gr / find_run / find_any はパイプや $( ) の中では使わない。
-#   tool_error / gr / find_run / find_any と、下記のファイル名の検査の部品 (NAME_NL から nl_check まで) と symlink_check と、上の共有ブロック (fail から TMPDIR_CHECK の作成まで) は
+#   tool_error から symlink_report まで (検査ツールの部品・ファイル名の検査の部品・シンボリックリンクの検査の部品) と、上の共有ブロック (fail から TMPDIR_CHECK の作成まで) は
 #   tools/check-skill-examples.sh に同じ内容の複製がある (共有ブロックは GATE_PREFIX の行だけが違う)。変更するときは両方を同期して保つこと。
 tool_error() { # $1 = 検査名, $2 = ツール名, $3 = 終了状態, $4 = ツールの stderr を保存したファイル
   fail "内部エラー: 検査「$1」の $2 が終了状態 $3 で失敗しました (違反の有無を判定できません): $(head -n 3 "$4" | tr '\n' ' ')"
@@ -161,9 +220,9 @@ find_any() {
   [ -s "$FIND_OUT" ]
 }
 
-# 検査できないファイル名。ファイルの一覧は 1 行 1 パスのファイルで、反復するときは未クォートで展開する (単語分割と glob 展開が起きる) し、
-# パスは grep / awk / cmp 等へオペランドとして渡る。次の名前はその途中で別のパスや別のファイルになるか、黙って落ちるか、報告するパスが
-# 違ってしまう。そこで、一覧を反復する前に fail にする (names_check と nl_check。UNSAFE_NAME_RE)。
+# 検査できないファイル名。ファイルの一覧は 1 行 1 パスのファイルで、(tools/verify.sh は) 反復するときに未クォートで展開する (単語分割と glob 展開が起きる) し、
+# (tools/check-skill-examples.sh は) read -r で 1 行ずつ読む。パスは grep / awk / cmp 等へオペランドとして渡る。次の名前はその途中で別のパスや別のファイルになるか、
+# 黙って落ちるか、報告するパスが違ってしまう。そこで、一覧を反復する前に違反として報告し、そこで止まる (names_check・nl_check・names_report。UNSAFE_NAME_RE)。
 #   - 空白 (空白・TAB・CR 等) と他の ASCII 制御文字 (1〜31・127): 単語分割で別のパスに割れる。改行は一覧の行そのものを割り、
 #     [ -f ] が両方の断片で偽になって黙って落ちる (grep では行にならないので nl_check が find 自身で見つける)。
 #   - * ? [ (glob 文字): 別のファイル名 (x[1].html → x1.html) へ展開され、別のファイルを検査してしまう。
@@ -172,52 +231,87 @@ find_any() {
 #   - 先頭の - : grep / awk / cmp 等にオプションとして読まれる。
 # ' $ { } ; & ( ) + , = @ ~ # % ! < > | ` ^ と非 ASCII の文字は、引用符付きで渡せば同じファイル名のまま扱われるので許可する。
 # UNSAFE_NAME_RE は grep -E の式。制御文字はロケールに依らないよう、文字クラスではなく実際のバイトで並べる (改行は 1 行に入らないので除く)。
+# 報告は検査できない名前を全て (NAMES_ALL へ集め、names_report が LC_ALL=C 順・重複なしで 1 件ずつ出す)。制御文字と改行は ? で表すので、メッセージは 1 行になる
+# (表示が同じ別の名前は 1 行にまとまる)。NAMES_COVERED は、同じファイルを別の形で既に報告した名前 (git が C 形式にした索引の名前に対する、木の探索の ? の形) で、報告から外す。
 NAME_NL='
 '
 NAME_CTRL="$(printf '\001\002\003\004\005\006\007\010\011\013\014\015\016\017\020\021\022\023\024\025\026\027\030\031\032\033\034\035\036\037\177')"
 UNSAFE_NAME_RE="[$NAME_CTRL *?[\"\\\\:]|^-"
 NAME_BAD="$TMPDIR_CHECK/name-bad.txt"
-NAME_FIRST="$TMPDIR_CHECK/name-first.txt"
 NAME_SHOWN="$TMPDIR_CHECK/name-shown.txt"
+NAME_NL_LIST="$TMPDIR_CHECK/name-nl-list.txt"
+NAMES_ALL="$TMPDIR_CHECK/names-all.txt"
+NAMES_SORTED="$TMPDIR_CHECK/names-sorted.txt"
+NAMES_SHOWN="$TMPDIR_CHECK/names-shown.txt"
+NAMES_COVERED="$TMPDIR_CHECK/names-covered.txt"
+: > "$NAMES_ALL"
+: > "$NAMES_COVERED"
 
-# unverifiable_name_fail <ファイル>: ファイルの内容 (検査できないパス 1 件。改行を含むパスは複数行) を違反として報告する。
-# 制御文字と改行は ? で表すので、メッセージは 1 行になる。
-unverifiable_name_fail() {
-  _un_st=0
-  LC_ALL=C tr "$NAME_CTRL$NAME_NL" '[?*]' < "$1" > "$NAME_SHOWN" 2> "$TMPDIR_CHECK/tool.err" || _un_st=$?
-  if [ "$_un_st" -ne 0 ]; then
-    tool_error "検査できないファイル名の表示" tr "$_un_st" "$TMPDIR_CHECK/tool.err"
+# names_add <一覧ファイル>: 一覧 (1 行 1 パス。改行は呼び出し側が ? に直してある) の各パスを、報告する形 (制御文字は ?、先頭の ./ は外す) にして NAMES_ALL へ追記する。
+names_add() {
+  _na_st=0
+  LC_ALL=C tr "$NAME_CTRL" '[?*]' < "$1" > "$NAME_SHOWN" 2> "$TMPDIR_CHECK/tool.err" || _na_st=$?
+  if [ "$_na_st" -ne 0 ]; then
+    tool_error "検査できないファイル名の表示" tr "$_na_st" "$TMPDIR_CHECK/tool.err"
   fi
-  echo >> "$NAME_SHOWN"
-  IFS= read -r _un_p < "$NAME_SHOWN"
-  _un_p="${_un_p%?}"
-  fail "unverifiable file name found: ${_un_p#./}"
+  while IFS= read -r _na_p; do
+    printf '%s\n' "${_na_p#./}"
+  done < "$NAME_SHOWN" >> "$NAMES_ALL"
 }
 
-# names_check <検査名> <一覧ファイル>: 一覧 (1 行 1 パス) に検査できない名前があれば、最初の 1 件で fail にする。
+# names_check <検査名> <一覧ファイル>: 一覧 (1 行 1 パス) の検査できない名前を全て NAMES_ALL へ足す。
 names_check() {
   if gr "$1 (検査できないファイル名)" -aE "$UNSAFE_NAME_RE" "$2" > "$NAME_BAD"; then
-    IFS= read -r _nc_p < "$NAME_BAD"
-    printf '%s\n' "$_nc_p" > "$NAME_FIRST"
-    unverifiable_name_fail "$NAME_FIRST"
+    names_add "$NAME_BAD"
   fi
 }
 
-# nl_check <検査名> <find の引数...>: 一覧を作る探索と同じ引数 (ルート・prune・リンクの扱い) に -path "*改行*" を足して find を実行し、
-# 改行を含むパスが 1 件でもあれば fail にする。行単位の一覧には改行を含む名前を表せない。
+# nl_check <検査名> <find の式...>: 一覧を作る探索と同じ引数 (ルート・prune・リンクの扱い) に -path "*改行*" を足した式 (出力の指定は付けない) で find を実行し、
+# 改行を含むパスを全て NAMES_ALL へ足す。行単位の一覧には改行を含む名前を表せないので、find が 1 件ごとに NUL で終えて出力し (-exec printf '%s\0')、
+# NUL を行の区切りに、名前の中の改行を ? にする。
 nl_check() {
-  if find_any "$@"; then
-    unverifiable_name_fail "$FIND_OUT"
+  _nl_name="$1"
+  shift
+  find_run "$_nl_name" "$@" -exec printf '%s\0' {} +
+  if [ -s "$FIND_OUT" ]; then
+    _nl_st=0
+    LC_ALL=C tr '\000\n' '\n?' < "$FIND_OUT" > "$NAME_NL_LIST" 2> "$TMPDIR_CHECK/tool.err" || _nl_st=$?
+    if [ "$_nl_st" -ne 0 ]; then
+      tool_error "$_nl_name (改行を含む名前の整形)" tr "$_nl_st" "$TMPDIR_CHECK/tool.err"
+    fi
+    names_add "$NAME_NL_LIST"
   fi
 }
 
-# symlink_check <検査名> <find の引数...>: find の引数 (ルート。ルートの下の一部を除くときは `. \( -path ./.git \) -prune -o` のように式を前に付ける) の下に
-# シンボリックリンクが 1 つでもあれば fail にする。リンク先が何であっても (通常ファイルでも) 違反である: git はリンク先のパスの文字列だけを保存し、リンク先は
+# names_report: NAMES_ALL に集めた検査できない名前を、LC_ALL=C 順・重複なし (NAMES_COVERED の名前は除く) で 1 件ずつ報告する。
+names_report() {
+  if [ -s "$NAMES_ALL" ]; then
+    _nr_st=0
+    LC_ALL=C sort -u "$NAMES_ALL" > "$NAMES_SORTED" 2> "$TMPDIR_CHECK/tool.err" || _nr_st=$?
+    if [ "$_nr_st" -ne 0 ]; then
+      tool_error "検査できないファイル名の整列" sort "$_nr_st" "$TMPDIR_CHECK/tool.err"
+    fi
+    if [ -s "$NAMES_COVERED" ]; then
+      if gr "検査できないファイル名の重複の除外" -vxFf "$NAMES_COVERED" "$NAMES_SORTED" > "$NAMES_SHOWN"; then
+        :
+      fi
+      violation_list "unverifiable file name found" "$NAMES_SHOWN"
+    else
+      violation_list "unverifiable file name found" "$NAMES_SORTED"
+    fi
+  fi
+}
+
+# symlink_check <検査名> <find の引数...>: find の引数 (ルート。ルートの下の一部を除くときは `. \( -path ./.git \) -prune -o` のように式を前に付ける) の下の
+# シンボリックリンクを全て SYMLINKS_ALL へ足す。リンク先が何であっても (通常ファイルでも) 違反である: git はリンク先のパスの文字列だけを保存し、リンク先は
 # ゲートを走らせる環境が決める (リポジトリの外のファイル・ディレクトリ、.git の中、リンク切れ、環境ごとに違う /etc/hosts 等) ので、リポジトリの内容として検査できない。
-# 列挙はリンクを辿らない (find -type l -print。ルート自身がリンクでも出る) ので、ループや FIFO でも find は止まらない。複数あれば LC_ALL=C sort の最初の 1 件を報告する
-# (find の列挙順は実装で違う)。メッセージは 1 つ (unverifiable symlink found: <パス>。先頭の ./ は外す)。
+# 列挙はリンクを辿らない (find -type l -print。ルート自身がリンクでも出る) ので、ループや FIFO でも find は止まらない。symlink_report が LC_ALL=C 順・重複なしで
+# 1 件ずつ報告する (find の列挙順は実装で違う)。メッセージは 1 つ (unverifiable symlink found: <パス>。先頭の ./ は外す)。
 # 報告するパスの名前は検査済みでなければならない: 呼び出す前に、同じルートの全てのエントリの名前を (リンクを辿らずに) 検査すること。
 SYMLINK_LIST="$TMPDIR_CHECK/symlink-list.txt"
+SYMLINKS_ALL="$TMPDIR_CHECK/symlinks-all.txt"
+SYMLINKS_SORTED="$TMPDIR_CHECK/symlinks-sorted.txt"
+: > "$SYMLINKS_ALL"
 symlink_check() {
   _sy_name="$1"
   shift
@@ -227,10 +321,59 @@ symlink_check() {
   if [ "$_sy_st" -ne 0 ]; then
     tool_error "$_sy_name (シンボリックリンクの整列)" sort "$_sy_st" "$TMPDIR_CHECK/tool.err"
   fi
-  _sy_p=""
-  IFS= read -r _sy_p < "$SYMLINK_LIST" || :
-  if [ -n "$_sy_p" ]; then
-    fail "unverifiable symlink found: ${_sy_p#./}"
+  while IFS= read -r _sy_p; do
+    printf '%s\n' "${_sy_p#./}"
+  done < "$SYMLINK_LIST" >> "$SYMLINKS_ALL"
+}
+
+# symlink_report: SYMLINKS_ALL に集めたリンクのパスを、LC_ALL=C 順・重複なしで 1 件ずつ報告する。
+symlink_report() {
+  if [ -s "$SYMLINKS_ALL" ]; then
+    _sr_st=0
+    LC_ALL=C sort -u "$SYMLINKS_ALL" > "$SYMLINKS_SORTED" 2> "$TMPDIR_CHECK/tool.err" || _sr_st=$?
+    if [ "$_sr_st" -ne 0 ]; then
+      tool_error "シンボリックリンクの整列 (重複の除去)" sort "$_sr_st" "$TMPDIR_CHECK/tool.err"
+    fi
+    violation_list "unverifiable symlink found" "$SYMLINKS_SORTED"
+  fi
+}
+
+# git_unquote_shown <git が C 形式 (") にした名前>: 木の探索が同じファイルを報告する形 (制御文字と改行は ?、" と \ はそのまま) を GIT_UNQ へ入れる。
+#   C 形式の中身は \\ \" \a \b \t \n \v \f \r と、他の制御文字・DEL の 3 桁の 8 進 (core.quotePath=false なので 0x80 以上のバイトはそのまま)。
+GIT_UNQ=""
+git_unquote_shown() {
+  _gu_bs='\'
+  _gu_s="${1#\"}"
+  _gu_s="${_gu_s%\"}"
+  GIT_UNQ=""
+  while [ -n "$_gu_s" ]; do
+    case "$_gu_s" in
+      "$_gu_bs$_gu_bs"*) GIT_UNQ="$GIT_UNQ$_gu_bs"; _gu_s="${_gu_s#??}" ;;
+      "$_gu_bs\""*) GIT_UNQ="$GIT_UNQ\""; _gu_s="${_gu_s#??}" ;;
+      "$_gu_bs"[abtnvfr]*) GIT_UNQ="$GIT_UNQ?"; _gu_s="${_gu_s#??}" ;;
+      "$_gu_bs"[0-7][0-7][0-7]*) GIT_UNQ="$GIT_UNQ?"; _gu_s="${_gu_s#????}" ;;
+      *)
+        _gu_r="${_gu_s#?}"
+        GIT_UNQ="$GIT_UNQ${_gu_s%"$_gu_r"}"
+        _gu_s="$_gu_r"
+        ;;
+    esac
+  done
+}
+
+# index_names_check: 索引 (GIT_INDEX) の名前の検査。names_check と同じで、git が C 形式 (先頭が ") にした名前は、C 形式のまま報告する (ディスクに無い追跡対象も、
+# 先頭が . のディレクトリの下の追跡対象も、ここだけが見る)。同じファイルを木の探索も ? の形で報告するので、その形を NAMES_COVERED へ足して、探索側の報告から外す。
+index_names_check() {
+  if gr "git の索引 (検査できないファイル名)" -aE "$UNSAFE_NAME_RE" "$GIT_INDEX" > "$NAME_BAD"; then
+    names_add "$NAME_BAD"
+    while IFS= read -r _in_p; do
+      case "$_in_p" in
+        '"'*)
+          git_unquote_shown "$_in_p"
+          printf '%s\n' "$GIT_UNQ" >> "$NAMES_COVERED"
+          ;;
+      esac
+    done < "$NAME_BAD"
   fi
 }
 
@@ -243,11 +386,11 @@ symlink_check() {
 #   (B) リポジトリ全体: SNIFF_PRUNE を prune する (ローカルでは先頭が . の最上位エントリを全て、厳格モードでは .git だけ)。
 #       ローカルで prune される先頭が . のエントリの下の追跡対象は、GIT_STATE のブロックが索引で検査する。
 # 改行は find 自身で見つけ (nl_check)、他は探索の出力に names_check をかける。(B) のパスは ./ 付きで出るが、先頭の - の規則は以降のスクリプトが
-# 使う形 (./ なし) に掛けるので、./ を外した一覧を検査する (報告するパスも ./ なし)。
+# 使う形 (./ なし) に掛けるので、./ を外した一覧を検査する (報告するパスも ./ なし)。検査できない名前は全て集め、呼び出し側が names_report で報告して止まる。
 TREE_NAMES="$TMPDIR_CHECK/tree-names.txt"
 tree_names_check() {
   nl_check "$1 (公式ルートの改行を含む名前)" src examples skills -path "*$NAME_NL*"
-  nl_check "$1 (リポジトリ全体の改行を含む名前)" . \( -path "$SNIFF_PRUNE" \) -prune -o -path "*$NAME_NL*" -print
+  nl_check "$1 (リポジトリ全体の改行を含む名前)" . \( -path "$SNIFF_PRUNE" \) -prune -o -path "*$NAME_NL*"
   find_run "$1 (公式ルート)" src examples skills
   names_check "$1 (公式ルート)" "$FIND_OUT"
   find_run "$1 (リポジトリ全体)" . \( -path "$SNIFF_PRUNE" \) -prune -o -print
@@ -276,7 +419,7 @@ scan_set() {
   find_run "$_ss_name (公式ルート)" -L $_ss_roots -type f \( "$@" \)
   cp "$FIND_OUT" "$SCAN_OFFICIAL"
   nl_check "$_ss_name (リポジトリ全体の改行を含む名前)" . \( $PRUNE_EXPR \) -prune -o \
-    \( -type f -o -type l \) \( "$@" \) -path "*$NAME_NL*" -print
+    \( -type f -o -type l \) \( "$@" \) -path "*$NAME_NL*"
   find_run "$_ss_name (リポジトリ全体)" . \( $PRUNE_EXPR \) -prune -o \
     \( -type f -o -type l \) \( "$@" \) -print
   : > "$SCAN_REPO"
@@ -305,7 +448,7 @@ sort_union() {
   fi
 }
 
-# nul_check <検査名> <ファイル>: ファイルが NUL バイトを含めば fail にする。
+# nul_check <検査名> <ファイル>: ファイルが NUL バイトを含まなければ 0、含めば 1 (報告は呼び出し側。含むファイルは内容の検査から外す)。
 #   UTF-16 などで保存されたページ・スタイルシートはブラウザが描画するが、バイト単位の grep には
 #   <\0s\0c\0r… としか見えず何にも一致しない。NUL を除いたコピーと cmp で比べる
 #   (cmp の終了状態: 0 = 同一 = NUL なし、1 = 差あり = NUL あり、2 以上 = エラー)。
@@ -318,8 +461,8 @@ nul_check() {
   _nc_st=0
   cmp -s "$2" "$TMPDIR_CHECK/nul-stripped.txt" 2> "$TMPDIR_CHECK/tool.err" || _nc_st=$?
   case "$_nc_st" in
-    0) ;;
-    1) fail "unverifiable encoding (NUL byte) found in official examples: $2" ;;
+    0) return 0 ;;
+    1) return 1 ;;
     *) tool_error "$1" cmp "$_nc_st" "$TMPDIR_CHECK/tool.err" ;;
   esac
 }
@@ -404,7 +547,7 @@ if [ "$STRICT_MODE" = 0 ]; then
     fi
     # 索引の全ての行 (先頭が . でないパスも。git が C 形式にした行は先頭が " で、これも違反)。厳格モードでは、同じ名前を
     # 内容判定・markdown の探索が一覧にして検査する。
-    names_check "git の索引" "$GIT_INDEX"
+    index_names_check
     if [ ! -s "$GIT_INDEX" ]; then
       echo "git の索引にこのツリーのファイルが無いため、先頭が . の最上位ディレクトリにある追跡対象の markdown とファイル名は検査しません (GitHub Actions の厳格モードは検査します)"
     fi
@@ -473,22 +616,30 @@ sniff_list() {
   sort_union "$_sn_name" "$SNIFF_LIST" "$SNIFF_OFFICIAL" "$SNIFF_REPO"
 }
 
-# index_symlink_check: GIT_STATE が worktree のとき、索引 (GIT_INDEX。追跡対象とステージ済み) の各パスについて、パス自身と、途中のディレクトリの各成分 (浅い方から) が
-#   ディスク上でシンボリックリンクなら fail にする (メッセージは symlink_check と同じ。報告するのはリンク自身のパス)。索引のパスはリポジトリの内容として宣言されたもので、
-#   実体がリンクに置き換わっていれば、読むのはリポジトリの内容ではない (md_set の (C) は索引のパスをそのまま読む)。途中の成分も見るのは、追跡対象のディレクトリが
-#   ディスク上でディレクトリへのリンクに置き換わると、その下の索引のパスが [ -f ] や [ -L ] でリンクの先を指すため。ディスクに無いパス (追跡対象を消した) は
-#   [ -L ] が偽なので対象外。未追跡のリンクは索引に無いので見ない (公式ルートの下は symlink_check が見る)。git は呼ばない (索引は上の GIT_STATE のブロックが作り、
-#   名前も検査済み)。索引の順 (パスのバイト順) の最初の 1 件を報告する。
-index_symlink_check() {
+# index_shape_check: GIT_STATE が worktree のとき、索引 (GIT_INDEX。追跡対象とステージ済み) の各パスについて、次の 2 つを集める (git は呼ばない。索引は上の GIT_STATE のブロックが作り、名前も検査済み)。
+#   - パス自身と、途中のディレクトリの各成分 (浅い方から) がディスク上でシンボリックリンクなら、そのリンク自身のパス (パスごとに最初の 1 件) を SYMLINKS_ALL へ。
+#     索引のパスはリポジトリの内容として宣言されたもので、実体がリンクに置き換わっていれば、読むのはリポジトリの内容ではない (md_set の (C) は索引のパスをそのまま読む)。
+#     途中の成分も見るのは、追跡対象のディレクトリがディスク上でディレクトリへのリンクに置き換わると、その下の索引のパスが [ -f ] や [ -L ] でリンクの先を指すため。
+#     ディスクに無いパス (追跡対象を消した) は [ -L ] が偽なので対象外。未追跡のリンクは索引に無いので見ない (公式ルートの下は symlink_check が見る)。
+#   - リンクを通らずにディスク上でディレクトリであるパスは gitlink (submodule。別のリポジトリのコミット ID) なので、そのパスを SUBMODULES_ALL へ。通常のファイルの索引のパスが
+#     ディレクトリになることは無い。actions/checkout は submodule を取得しないので CI では空のディレクトリを見るだけで、再帰的に clone した利用者は誰も検査していない内容を受け取る。
+#     ディスクに無い gitlink は何も届けないので対象外 ([ -d ] が偽)。リンクのパスはリンクとして報告済みなので、submodule としては数えない。
+SUBMODULES_ALL="$TMPDIR_CHECK/submodules-all.txt"
+GITATTRS_ALL="$TMPDIR_CHECK/gitattrs-all.txt"
+: > "$SUBMODULES_ALL"
+: > "$GITATTRS_ALL"
+index_shape_check() {
   while IFS= read -r _ix_p; do
     _ix_cur=""
     _ix_rest="$_ix_p"
+    _ix_link=0
     while :; do
       case "$_ix_rest" in
         */*)
           _ix_cur="$_ix_cur${_ix_rest%%/*}"
           if [ -L "$_ix_cur" ]; then
-            fail "unverifiable symlink found: $_ix_cur"
+            _ix_link=1
+            break
           fi
           _ix_cur="$_ix_cur/"
           _ix_rest="${_ix_rest#*/}"
@@ -496,63 +647,70 @@ index_symlink_check() {
         *)
           _ix_cur="$_ix_cur$_ix_rest"
           if [ -L "$_ix_cur" ]; then
-            fail "unverifiable symlink found: $_ix_cur"
+            _ix_link=1
           fi
           break
           ;;
       esac
     done
-  done < "$GIT_INDEX"
-}
-
-# index_gitlink_check: GIT_STATE が worktree のとき、索引の各パスのうち、ディスク上でディレクトリ (リンクではない: リンクは直前の index_symlink_check が fail にしている) のものは
-#   gitlink (submodule。別のリポジトリのコミット ID) なので fail にする。通常のファイルの索引のパスがディレクトリになることは無い。actions/checkout は submodule を取得しないので CI では空の
-#   ディレクトリを見るだけで、再帰的に clone した利用者は誰も検査していない内容を受け取る。メッセージは forbidden_entry_check の .gitmodules と同じ。
-#   ディスクに無い gitlink は何も届けないので対象外 ([ -d ] が偽)。git は呼ばない。索引の順の最初の 1 件を報告する。
-index_gitlink_check() {
-  while IFS= read -r _gl_p; do
-    if [ -d "$_gl_p" ]; then
-      fail "unverifiable submodule found: $_gl_p"
+    if [ "$_ix_link" -eq 1 ]; then
+      printf '%s\n' "$_ix_cur" >> "$SYMLINKS_ALL"
+    elif [ -d "$_ix_p" ]; then
+      printf '%s\n' "$_ix_p" >> "$SUBMODULES_ALL"
     fi
   done < "$GIT_INDEX"
 }
 
-# forbidden_entry_check <検査名> <名前> <メッセージの先頭>: 木の中に、この名前 (大文字小文字を区別しない。種類は問わない: ファイル・ディレクトリ・リンク) のエントリがあれば fail にする。
+# forbidden_entry_check <検査名> <名前> <出力>: 木の中にある、この名前 (大文字小文字を区別しない。種類は問わない: ファイル・ディレクトリ・リンク) のエントリを全て <出力> (ファイル) へ足す。
 #   名前だけを見る (中身・属性の構文・パターンは解釈しない)。探索は、厳格モードは .git だけを prune する。ローカルモードは名前の検査と同じ探索 (先頭が . の最上位エントリを prune する) で、
 #   prune される最上位エントリ自身の名前は先に比べるので、最上位の .gitattributes は見つかる。さらに git の作業ツリーなら、索引のパスの最後の成分も同じ名前で比べる
-#   (prune された .github/.gitattributes のような追跡対象と、ディスクから消した追跡対象。コミットには入るので、消してあっても fail)。探索の結果は LC_ALL=C の整列順の最初の 1 件、
-#   次に索引の順の最初の 1 件を報告する。報告するパスの名前は検査済み (tree_names_check と索引の名前の検査)。
+#   (prune された .github/.gitattributes のような追跡対象と、ディスクから消した追跡対象。コミットには入るので、消してあっても足す)。報告は entries_report が LC_ALL=C 順・重複なしで行う。
+#   報告するパスの名前は検査済み (tree_names_check と索引の名前の検査)。
 FE_LIST="$TMPDIR_CHECK/forbidden-list.txt"
-FE_INDEX="$TMPDIR_CHECK/forbidden-index.txt"
 forbidden_entry_check() {
   _fe_label="$1"
   _fe_name="$2"
-  _fe_msg="$3"
+  _fe_out="$3"
   if [ "$STRICT_MODE" = 1 ]; then
     find_run "$_fe_label (リポジトリ全体)" . \( -path ./.git \) -prune -o -iname "$_fe_name" -print
   else
     find_run "$_fe_label (リポジトリ全体)" . -iname "$_fe_name" -print -o \( -path "$SNIFF_PRUNE" \) -prune
   fi
   sort_union "$_fe_label (整列)" "$FE_LIST" "$FIND_OUT"
-  _fe_p=""
-  IFS= read -r _fe_p < "$FE_LIST" || :
-  if [ -n "$_fe_p" ]; then
-    fail "$_fe_msg: ${_fe_p#./}"
-  fi
+  while IFS= read -r _fe_p; do
+    printf '%s\n' "${_fe_p#./}"
+  done < "$FE_LIST" >> "$_fe_out"
   if [ "$GIT_STATE" = worktree ]; then
-    if gr "$_fe_label (索引)" -iE "(^|/)[.]${_fe_name#.}\$" "$GIT_INDEX" > "$FE_INDEX"; then
-      IFS= read -r _fe_p < "$FE_INDEX"
-      fail "$_fe_msg: $_fe_p"
+    if gr "$_fe_label (索引)" -iE "(^|/)[.]${_fe_name#.}\$" "$GIT_INDEX" >> "$_fe_out"; then
+      :
     fi
   fi
 }
 
+# entries_report <メッセージ> <一覧ファイル>: 一覧 (1 行 1 パス。重複があってよい) のパスを、LC_ALL=C 順・重複なしで 1 件ずつ報告する。
+ENTRIES_SORTED="$TMPDIR_CHECK/entries-sorted.txt"
+entries_report() {
+  if [ -s "$2" ]; then
+    sort_union "$1 (整列)" "$ENTRIES_SORTED" "$2"
+    violation_list "$1" "$ENTRIES_SORTED"
+  fi
+}
+
+# found_report <メッセージ>: $FIND_OUT (直前の find_run / find_any の出力。パスは ./ 付き) の全てのパスを、./ を外して entries_report で報告する。
+FOUND_LIST="$TMPDIR_CHECK/found-list.txt"
+found_report() {
+  while IFS= read -r _fo_p; do
+    printf '%s\n' "${_fo_p#./}"
+  done < "$FIND_OUT" > "$FOUND_LIST"
+  entries_report "$1" "$FOUND_LIST"
+}
+
 # 0. 検査対象ファイルの一覧と、検査できないファイル名・シンボリックリンク・submodule・git の属性ファイルの検査。まず tree_names_check が、何かを読む前に木全体のエントリの名前を
-#    (リンクを辿らずに) 検査し、次に symlink_check が公式ルートの下にリンクが無いことを (リンク先が何であっても fail)、厳格モードでは木全体 (.git を除く) にリンクが無いことを、
-#    ローカルモードの git 作業ツリーでは index_symlink_check が索引のパスがリンクでないことを検査する (GIT_INDEX が空なら何も検査しない)。その次に、git が配る内容と検査する内容を
+#    (リンクを辿らずに) 検査して全て報告して止まり、次に symlink_check が公式ルートの下のリンクを (リンク先が何であっても違反)、厳格モードでは木全体 (.git を除く) のリンクを、
+#    ローカルモードの git 作業ツリーでは index_shape_check が索引のパスのリンク (と gitlink) を集める (GIT_INDEX が空なら何も集めない)。その次に、git が配る内容と検査する内容を
 #    ずらす 2 つを、報告の順に検査する: submodule (.gitmodules という名前のエントリと、ローカルの作業ツリーでは索引のパスがディレクトリである gitlink。別のリポジトリの内容は
 #    actions/checkout が取得しないので CI は検査できない) と、.gitattributes という名前のエントリ (working-tree-encoding・export-subst・filter・ident・eol で、作業ツリーの
-#    バイトが blob と違ったり、git archive の出力が両方と違ったりする。属性の構文は解釈せず、名前だけで fail にする)。リポジトリの外の属性 (.git/info/attributes・グローバル設定) は
+#    バイトが blob と違ったり、git archive の出力が両方と違ったりする。属性の構文は解釈せず、名前だけで違反にする)。リンク・submodule・.gitattributes は全て報告してから止まる。リポジトリの外の属性 (.git/info/attributes・グローバル設定) は
 #    リポジトリの内容ではないので対象外。ここまでは何も読まない。
 #    CSS・HTML・XML として解釈される文書型・内容判定・markdown の一覧は、その後ここで全て作る (find -L を使うのはこの後だけ。リポジトリの中身を
 #    読むのは、内容判定の分類 (sniff_classify) と後の検査)。不変条件: 反復する一覧の全てのパスは、使う前に名前を検査済みである。根拠:
@@ -566,17 +724,20 @@ forbidden_entry_check() {
 #    以降の検査は、ここで保存した一覧を未クォートで反復してよい (名前に空白・glob 文字が無いため)。
 #    公式ルートの HTML ($HTML_OFFICIAL) の有無は 7 で判定する。
 tree_names_check "木全体のファイル名の検査"
+names_report
+gate_end
 symlink_check "公式ルートのシンボリックリンクの検査" src examples skills
 if [ "$STRICT_MODE" = 1 ]; then
   symlink_check "リポジトリ全体のシンボリックリンクの検査" . \( $PRUNE_EXPR \) -prune -o
 elif [ "$GIT_STATE" = worktree ]; then
-  index_symlink_check
+  index_shape_check
 fi
-forbidden_entry_check "submodule の検査" .gitmodules "unverifiable submodule found"
-if [ "$GIT_STATE" = worktree ]; then
-  index_gitlink_check
-fi
-forbidden_entry_check "git の属性ファイルの検査" .gitattributes "unverifiable git attributes file found"
+forbidden_entry_check "submodule の検査" .gitmodules "$SUBMODULES_ALL"
+forbidden_entry_check "git の属性ファイルの検査" .gitattributes "$GITATTRS_ALL"
+symlink_report
+entries_report "unverifiable submodule found" "$SUBMODULES_ALL"
+entries_report "unverifiable git attributes file found" "$GITATTRS_ALL"
+gate_end
 CSS_LIST="$TMPDIR_CHECK/css-list.txt"
 HTML_OFFICIAL="$TMPDIR_CHECK/html-official.txt"
 HTML_SCAN_LIST="$TMPDIR_CHECK/html-scan-list.txt"
@@ -597,6 +758,9 @@ scan_set "検査できない文書型の探索" "examples skills" \
   -iname '*.svg' -o -iname '*.svgz' -o -iname '*.xhtml' -o -iname '*.xht' \
   -o -iname '*.xml' -o -iname '*.xsl' -o -iname '*.xslt'
 cp "$SCAN_LIST" "$XML_SCAN_LIST"
+# scan_set の探索だけが見つける検査できない名前 (ローカルで先頭が . の最上位エントリの下の、追跡されていない HTML・CSS・XML 型の名前) もここで報告して止まる。
+names_report
+gate_end
 md_set
 
 # 1. Nativum Core は HTML+CSS only — JS/TS runtime file が存在しない
@@ -612,54 +776,63 @@ if find_any "JS/TS runtime file" . \( $PRUNE_EXPR \) -prune -o \
       -o -iname '*.mjs' -o -iname '*.cjs' -o -iname '*.mts' -o -iname '*.cts' \
       -o -iname '*.mdx' -o -iname '*.vue' -o -iname '*.svelte' -o -iname '*.astro' \
     \) -print; then
-  fail "JavaScript/TypeScript runtime file found (CoreはHTML+CSS only)"
+  found_report "JavaScript/TypeScript runtime file found (CoreはHTML+CSS only)"
 fi
 
 # 2. install artifacts / 依存グラフの痕跡が存在しない
 if find_any "node_modules" . \( $PRUNE_EXPR \) -prune -o \
     -type d -name node_modules -print; then
-  fail "node_modules directory found (installが実行されている)"
+  found_report "node_modules directory found (installが実行されている)"
 fi
 
 for f in package-lock.json pnpm-lock.yaml yarn.lock npm-shrinkwrap.json; do
   if find_any "install artifact $f" . \( $PRUNE_EXPR \) -prune -o \
       -name "$f" -print; then
-    fail "package manager install artifact found: $f (Nativum Coreは依存を持たない)"
+    found_report "package manager install artifact found: $f (Nativum Coreは依存を持たない)"
   fi
 done
 
 # 3. Nativum Core は Node-based build を採用しない
+CFG_FOUND="$TMPDIR_CHECK/cfg-found.txt"
+: > "$CFG_FOUND"
 for f in vite.config.* webpack.config.* postcss.config.*; do
   if [ -f "$f" ]; then
-    fail "Node build config found: $f"
+    printf '%s\n' "$f" >> "$CFG_FOUND"
   fi
 done
+violation_list "Node build config found" "$CFG_FOUND"
 
 # 4. package.json が存在する場合、passive artifact metadata であること
 #    (将来の npm 配布用。dependencies が空・install hook が無いことを検査する)
 if [ -f package.json ]; then
   echo "  package.json を検査 (passive artifact metadata)..."
+  PKG_BAD=0
 
   for key in dependencies optionalDependencies peerDependencies; do
     if gr "package.json ($key)" -Eq "\"$key\"" package.json; then
       if ! gr "package.json ($key が空)" -Eq "\"$key\"[[:space:]]*:[[:space:]]*\{\}" package.json; then
-        fail "package.json の $key が空ではありません (third-party runtime dependency)"
+        violation "package.json の $key が空ではありません (third-party runtime dependency)"
+        PKG_BAD=1
       fi
     fi
   done
 
   for hook in preinstall install postinstall prepare prepublish; do
     if gr "package.json ($hook)" -Eq "\"$hook\"" package.json; then
-      fail "install lifecycle script ($hook) が package.json に存在します (executable install hook)"
+      violation "install lifecycle script ($hook) が package.json に存在します (executable install hook)"
+      PKG_BAD=1
     fi
   done
 
   # runtime JavaScript entry point の禁止 (main は nativum.css のみ許可)
   if gr "package.json (runtime JavaScript entry point)" -Eq '"(main|module|exports|bin)"[[:space:]]*:[[:space:]]*"[^"]*\.(js|mjs|cjs|ts|tsx)"' package.json; then
-    fail "package.json に runtime JavaScript entry point が存在します"
+    violation "package.json に runtime JavaScript entry point が存在します"
+    PKG_BAD=1
   fi
 
-  echo "  package.json: passive artifact metadata OK"
+  if [ "$PKG_BAD" -eq 0 ]; then
+    echo "  package.json: passive artifact metadata OK"
+  fi
 fi
 
 # 5. コミット済み dist/ と src/ の整合性 (dist drift の検出)
@@ -671,11 +844,11 @@ if [ "$_bs_st" -ne 0 ]; then
 fi
 
 if ! cmp -s "$TMPDIR_CHECK/nativum.css" dist/nativum.css; then
-  fail "dist/nativum.css が src/ と一致しません (tools/build.sh で再生成し、dist/ をコミットしてください)"
+  violation "dist/nativum.css が src/ と一致しません (tools/build.sh で再生成し、dist/ をコミットしてください)"
 fi
 
 if ! cmp -s "$TMPDIR_CHECK/SHA256SUMS" dist/SHA256SUMS; then
-  fail "dist/SHA256SUMS が nativum.css と一致しません"
+  violation "dist/SHA256SUMS が nativum.css と一致しません"
 fi
 
 # 共有定義: CSS の検査 (6) と HTML の検査 (7) の両方が使うデコーダ・正規化・URL の先頭形。
@@ -899,17 +1072,30 @@ H_Q="([\"']|$H_QR)"
 #    url() / @import の直後 (任意の空白・引用符のあと) が http(s):// または //
 #    data: URI は :// が url( の直後に来ないためマッチしない。
 #    行全体を data:image で除外しない (同一行の remote url を隠すため)。
-if gr "CSS の remote URL" -rinE '(@import|url\()[[:space:]]*["'"'"']?https?://' src/; then
-  fail "remote URL found in CSS (implicit remote resource loading)"
-fi
-
-if gr "CSS の protocol-relative URL" -rinE '(@import|url\()[[:space:]]*["'"'"']?//' src/; then
-  fail "protocol-relative URL found in CSS (implicit remote resource loading)"
-fi
-
-if gr "CSS の remote font" -rnE 'font-family:[^;]*(url\()|@font-face[^{]*\{[^}]*url\(' src/ > /dev/null; then
-  fail "remote font found"
-fi
+# css_src_check <検査名> <メッセージ> <一致行を標準出力へ出すか (1 / 0)> <grep -E の式> <i (大小文字を無視) か空>: src/ の下の全てのファイルに行単位の grep を掛け、一致したファイルを
+#   LC_ALL=C 順に "<メッセージ>: <パス>" で報告する。出すときは、一致した行 ("<パス>:<行>:<本文>") も標準出力へ出す (ファイルごとに 1 回の grep で、順序は報告と同じ)。
+CSS_SRC_RAW="$TMPDIR_CHECK/css-src-raw.txt"
+CSS_SRC_LIST="$TMPDIR_CHECK/css-src-list.txt"
+css_src_check() {
+  _cs_opt="-rlE"
+  _cs_show="-nE"
+  if [ "$5" = i ]; then
+    _cs_opt="-rilE"
+    _cs_show="-inE"
+  fi
+  if gr "$1" "$_cs_opt" "$4" src/ > "$CSS_SRC_RAW"; then
+    sort_union "$1 (整列)" "$CSS_SRC_LIST" "$CSS_SRC_RAW"
+    if [ "$3" = 1 ]; then
+      while IFS= read -r _cs_f; do
+        gr "$1 (一致行の表示)" "$_cs_show" "$4" "$_cs_f" /dev/null || :
+      done < "$CSS_SRC_LIST"
+    fi
+    violation_list "$2" "$CSS_SRC_LIST"
+  fi
+}
+css_src_check "CSS の remote URL" "remote URL found in CSS (implicit remote resource loading)" 1 '(@import|url\()[[:space:]]*["'"'"']?https?://' i
+css_src_check "CSS の protocol-relative URL" "protocol-relative URL found in CSS (implicit remote resource loading)" 1 '(@import|url\()[[:space:]]*["'"'"']?//' i
+css_src_check "CSS の remote font" "remote font found" 0 'font-family:[^;]*(url\()|@font-face[^{]*\{[^}]*url\(' ""
 
 # 6b. CSS を正規化してから再検査する (src/ examples/ skills/ とリポジトリ全体の全 *.css、拡張子の大小文字は無視)。
 #   上の 3 つの grep は行単位なので、url(⏎"https://…") や @import⏎"https://…"、複数行の
@@ -931,7 +1117,7 @@ fi
 #   image-set(var(--u) 1x) が続くと、url( / image-set( の中に文字列が無くても画像を読み込むため。引用符の直前 (空白を除く) の文字が = のものは除く
 #   (a[href^="https://"] や、追跡対象の url("data:image/svg+xml,…xmlns='http://www.w3.org/2000/svg'…") の属性選択子・属性値: リソースを読み込む CSS 構文に = の直後の文字列は無い)。
 #   既知の過検出: コメント・content・@namespace・local() の中の "https://…" も違反になる。
-#   違反が見つかったらそのファイルのパスを標準出力へ出す。
+#   違反が見つかったファイルは、検査ごとに 1 回、メッセージの末尾にパスを足して報告する (検査の順に、ファイルの一覧 (LC_ALL=C 順) の順。NUL バイトのファイルは先に報告して外す)。
 #   探索は 0 の scan_set (上記)。公式ルートの下にディレクトリへのリンクは無い (0 の symlink_check) ので、find が循環で失敗することはない。
 #   @import の対象は .css で終わること (? / # 以降は許容)。対象は引用符付きの文字列、または url( / src( の中身
 #   (引用符付きでもよい)。取り出し (CSS_IMPORT_ANY。閉じていない場合は行末まで) と、.css で終わる形 (CSS_IMPORT_CSS)。
@@ -942,7 +1128,6 @@ CSS_IMPORT="@import$CSS_GAP([\"']$HWC|$CSS_URLFN)"
 CSS_IMGSET="(image-set|image|cross-fade)\([^;{}]*[\"']$HWC"
 CSS_CTX="($CSS_URLFN|$CSS_IMPORT|$CSS_IMGSET)"
 CSS_STR="(^|[^=[:space:]])[[:space:]]*[\"']$HWC$H_URL_RP"
-CSS_STR_FILE=""
 CSS_IMP_TGT_D="\"[^\"?#]*[.]css([?#][^\"]*)?[[:space:]]*\""
 CSS_IMP_TGT_S="'[^'?#]*[.]css([?#][^']*)?[[:space:]]*'"
 CSS_IMP_TGT_U="[^[:space:]\"'()?#]*[.]css([?#][^[:space:])]*)?"
@@ -952,64 +1137,83 @@ CSS_IMPORTS="$TMPDIR_CHECK/css-imports.txt"
 CSS_DEC="$TMPDIR_CHECK/css-decoded.txt"
 CSS_FLAT="$TMPDIR_CHECK/css-flat.txt"
 CSS_FILES="$(cat "$CSS_LIST")"
+CSS_NUL_LIST="$TMPDIR_CHECK/css-nul-list.txt"
+CSS_V_REMOTE="$TMPDIR_CHECK/css-v-remote.txt"
+CSS_V_PROTO="$TMPDIR_CHECK/css-v-proto.txt"
+CSS_V_FONT="$TMPDIR_CHECK/css-v-font.txt"
+CSS_V_DATA="$TMPDIR_CHECK/css-v-data.txt"
+CSS_V_IMPORT="$TMPDIR_CHECK/css-v-import.txt"
+CSS_V_STR="$TMPDIR_CHECK/css-v-str.txt"
+: > "$CSS_NUL_LIST"
+: > "$CSS_V_REMOTE"
+: > "$CSS_V_PROTO"
+: > "$CSS_V_FONT"
+: > "$CSS_V_DATA"
+: > "$CSS_V_IMPORT"
+: > "$CSS_V_STR"
+# 検査はファイルごとに回す (正規化したコピーを 1 つずつ作る)。違反したファイルは検査ごとの一覧へ足し、ループの後に検査の順に報告する。
+# NUL バイトのファイルは報告して外す (以降の一覧 CSS_FILES にも入れない)。
+CSS_OK=""
 for f in $CSS_FILES; do
-  nul_check "CSS の NUL バイト" "$f"
+  if ! nul_check "CSS の NUL バイト" "$f"; then
+    printf '%s\n' "$f" >> "$CSS_NUL_LIST"
+    continue
+  fi
+  CSS_OK="$CSS_OK$f$NL"
   decode_run "CSS のエスケープデコード" 0 1 "$f" "$CSS_DEC"
   : > "$CSS_FLAT"
   flatten_run "CSS の正規化" "$CSS_DEC" "$CSS_FLAT"
 
   if gr "CSS (正規化後) の remote URL" -Ei "$CSS_CTX$H_URL_R" "$CSS_FLAT" > /dev/null; then
-    echo "$f"
-    fail "remote URL found in CSS (implicit remote resource loading)"
+    printf '%s\n' "$f" >> "$CSS_V_REMOTE"
   fi
 
   if gr "CSS (正規化後) の protocol-relative URL" -Ei "$CSS_CTX$H_URL_P" "$CSS_FLAT" > /dev/null; then
-    echo "$f"
-    fail "protocol-relative URL found in CSS (implicit remote resource loading)"
+    printf '%s\n' "$f" >> "$CSS_V_PROTO"
   fi
 
   if gr "CSS (正規化後) の @font-face" -Ei '@font-face[^{]*\{[^}]*url\(' "$CSS_FLAT" > /dev/null \
     || gr "CSS (正規化後) の font-family" -Ei 'font-family[[:space:]]*:[^;{}]*url\(' "$CSS_FLAT" > /dev/null; then
-    echo "$f"
-    fail "remote font found"
+    printf '%s\n' "$f" >> "$CSS_V_FONT"
   fi
 
   if gr "CSS (正規化後) の data: stylesheet" -Ei "$CSS_IMPORT$H_DATA" "$CSS_FLAT" > /dev/null; then
-    echo "$f"
-    fail "data: URL stylesheet found in CSS"
+    printf '%s\n' "$f" >> "$CSS_V_DATA"
   fi
 
-  # @import の対象は .css で終わること (? / # 以降は許容)。対象は文字列か url( / src( 形。remote と data: は上で先に失敗する。
+  # @import の対象は .css で終わること (? / # 以降は許容)。対象は文字列か url( / src( 形。remote と data: は上のメッセージが別にある。
   # 対象を grep -o で 1 件ずつ中間ファイルへ取り出し (閉じていない場合は行末まで)、.css で終わるものを grep -v で除外する。
   if gr "CSS (正規化後) の @import の抽出" -oEi "$CSS_IMPORT_ANY" "$CSS_FLAT" > "$CSS_IMPORTS" \
     && gr "CSS (正規化後) の @import の対象 (.css 以外)" -vEi "$CSS_IMPORT_CSS" "$CSS_IMPORTS" > /dev/null; then
-    echo "$f"
-    fail "non-.css @import found in CSS"
+    printf '%s\n' "$f" >> "$CSS_V_IMPORT"
   fi
 
-  # 文字列の remote URL (上の全ての検査より後。最初のファイルだけを覚え、失敗は 6c の後で報告する)。
-  if [ -z "$CSS_STR_FILE" ] && gr "CSS (正規化後) の文字列の remote URL" -Ei "$CSS_STR" "$CSS_FLAT" > /dev/null; then
-    CSS_STR_FILE="$f"
+  # 文字列の remote URL (報告は 6c の後。上の全ての検査より後のメッセージ)。
+  if gr "CSS (正規化後) の文字列の remote URL" -Ei "$CSS_STR" "$CSS_FLAT" > /dev/null; then
+    printf '%s\n' "$f" >> "$CSS_V_STR"
   fi
 done
+CSS_FILES="$CSS_OK"
+violation_list "unverifiable encoding (NUL byte) found in official examples" "$CSS_NUL_LIST"
+violation_list "remote URL found in CSS (implicit remote resource loading)" "$CSS_V_REMOTE"
+violation_list "protocol-relative URL found in CSS (implicit remote resource loading)" "$CSS_V_PROTO"
+violation_list "remote font found" "$CSS_V_FONT"
+violation_list "data: URL stylesheet found in CSS" "$CSS_V_DATA"
+violation_list "non-.css @import found in CSS" "$CSS_V_IMPORT"
 
 # 6c. CSS のテンプレート構文。Jekyll は front matter で始まる任意のファイルに Liquid を走らせ、他の生成ツールも設定で CSS をテンプレートとして展開できる。
 #    展開後に url( の中身が remote になったり (url( の直後に { { site.cdn } } を置いた形)、テンプレートのコメントが url( や @import を分けたりするので
 #    (ur{# c #}l( は展開後に url( になる)、上の検査はこれらを見られない。HTML・markdown と同じく、正規化・デコードしない生のテキストで { の直後が { % # のどれかなら違反。
-#    対象は上の CSS の検査と同じ $CSS_FILES。上の検査より後なので、既存の結果のメッセージは変わらない。パスは上の検査と同じく先に標準出力へ出す (最初の 1 件)。
+#    対象は上の CSS の検査と同じ $CSS_FILES。上の検査より後なので、既存の結果のメッセージは変わらない (一致したファイルを全て、一覧の順に報告する)。
 #    過大検出: ネストした id セレクタを空白なしで書く圧縮済みの CSS (@media print{#nav{…}}) も違反になる。{ の後ろに空白か改行を入れて書き直す。
 CSS_TPL="$TMPDIR_CHECK/css-template.txt"
 if gr "server-side template 構文 (CSS の {{ / {% / {#)" -alE '\{[{%#]' $CSS_FILES /dev/null > "$CSS_TPL"; then
-  IFS= read -r f < "$CSS_TPL"
-  echo "$f"
-  fail "server-side template tag found in CSS"
+  :
 fi
+violation_list "server-side template tag found in CSS" "$CSS_TPL"
 
-# 6d. 文字列の remote URL (6b のループで見つけた最初のファイル。上の既存の検査と 6c が先に失敗するので、既存の内容のメッセージは変わらない)。パスは上と同じく先に標準出力へ出す。
-if [ -n "$CSS_STR_FILE" ]; then
-  echo "$CSS_STR_FILE"
-  fail "remote URL string found in CSS"
-fi
+# 6d. 文字列の remote URL (6b のループで見つけたファイル。他の CSS のメッセージと 6c の後に報告する)。
+violation_list "remote URL string found in CSS" "$CSS_V_STR"
 
 # 7a. 拡張子に依らない内容判定 (HTML として解釈されるファイルの検出) の部品。
 #   ブラウザや Content-Type を付けないサーバは、拡張子が何であれ先頭が markup のファイルを HTML として解釈する
@@ -1886,7 +2090,7 @@ md_attr_case "最小の行 ((M) が止まった後ろの (R))" "2" 'x {' '[r]: x
 # 一覧は引き続き未クォートで反復する (0 で、検査できない名前を弾いてあるので、空白・glob 文字を含まない)。
 # official example HTML の有無は公式ルート側 ($HTML_OFFICIAL) だけで判定する (リポジトリ全体の分は数えない)。
 if [ ! -s "$HTML_OFFICIAL" ]; then
-  fail "official example HTML が見つかりません"
+  violation "official example HTML が見つかりません"
 fi
 # 拡張子が HTML でないファイルも、先頭が markup なら HTML として検査する (7a)。0 の sniff_list が作った一覧 ($SNIFF_LIST) を分類する。
 sniff_classify
@@ -1904,31 +2108,114 @@ HTML_FLAT="$TMPDIR_CHECK/html-flat.txt"
 HTML_FLAT_CSS="$TMPDIR_CHECK/html-flat-css.txt"
 : > "$HTML_FLAT"
 : > "$HTML_FLAT_CSS"
+# 正規化コピーはファイルごとに 1 行 (flatten_run) なので、コピーの N 行目はこの一覧の N 行目のファイルである (HTML の対象、続けて markdown。NUL バイトのファイルは外す)。
+# 検査はコピー全体に 1 回ずつ掛け、一致した行番号を hits_numbers がこの一覧でパスに直す (違反はファイルごとに 1 件。ファイルごとに grep を起動しない)。
+HTML_ORDER="$TMPDIR_CHECK/html-order.txt"
+HTML_NUL_LIST="$TMPDIR_CHECK/html-nul-list.txt"
+: > "$HTML_ORDER"
+: > "$HTML_NUL_LIST"
+# NUL バイトを含むファイルは、報告して (下の violation_list)、以降の内容の検査から外す (一覧 HTML_FILES も、コピーも、それを含めない)。
+HTML_OK=""
 for f in $HTML_FILES; do
-  nul_check "HTML の NUL バイト" "$f"
+  if ! nul_check "HTML の NUL バイト" "$f"; then
+    printf '%s\n' "$f" >> "$HTML_NUL_LIST"
+    continue
+  fi
+  HTML_OK="$HTML_OK$f$NL"
+  printf '%s\n' "$f" >> "$HTML_ORDER"
   decode_run "HTML の文字参照デコード" 1 0 "$f" "$HTML_DEC"
   flatten_run "HTML の正規化" "$HTML_DEC" "$HTML_FLAT"
   decode_run "HTML の文字参照・CSS エスケープデコード" 1 1 "$f" "$HTML_DEC"
   flatten_run "HTML の正規化 (CSS エスケープ解釈後)" "$HTML_DEC" "$HTML_FLAT_CSS"
 done
+HTML_FILES="$HTML_OK"
+violation_list "unverifiable encoding (NUL byte) found in official examples" "$HTML_NUL_LIST"
 
 # markdown (7b): コードを空白にしたコピーを、HTML のファイルと同じ手順 (デコード → 1 行化) で同じ 2 つのコピーへ追記する。
-# markdown に raw HTML は置かせない (規則 H) ので、ここで fail にする。以降の HTML 検査は、画像と destination の合成行と、
-# コードの外のテキスト (javascript: 等) を見る。探索は 0 の md_set (公式ルートと、内容判定と同じ prune のリポジトリ全体)。
+# markdown に raw HTML は置かせない (規則 H)。違反は報告するが、ファイルは外さずコピーへ追記する (以降の HTML 検査は、画像と destination の合成行と、
+# コードの外のテキスト (javascript: 等) を見る)。探索は 0 の md_set (公式ルートと、内容判定と同じ prune のリポジトリ全体)。
 # 一覧は未クォートで反復する (0 で、検査できない名前を弾いてあるので、空白・glob 文字を含まない)。
 MD_FILES="$(cat "$MD_LIST")"
+MD_NUL_LIST="$TMPDIR_CHECK/md-nul-list.txt"
+MD_RAW_LIST="$TMPDIR_CHECK/md-raw-list.txt"
+: > "$MD_NUL_LIST"
+: > "$MD_RAW_LIST"
+MD_OK=""
 for f in $MD_FILES; do
-  nul_check "markdown の NUL バイト" "$f"
+  if ! nul_check "markdown の NUL バイト" "$f"; then
+    printf '%s\n' "$f" >> "$MD_NUL_LIST"
+    continue
+  fi
+  MD_OK="$MD_OK$f$NL"
+  printf '%s\n' "$f" >> "$HTML_ORDER"
   md_strip_run "markdown のコード除去" "$f" "$MD_STRIPPED"
   if [ -s "$MD_FLAG" ]; then
     IFS= read -r MD_HLINE < "$MD_FLAG"
-    fail "raw HTML found in markdown: $f:$MD_HLINE"
+    printf '%s:%s\n' "$f" "$MD_HLINE" >> "$MD_RAW_LIST"
   fi
   decode_run "markdown の文字参照デコード" 1 0 "$MD_STRIPPED" "$HTML_DEC"
   flatten_run "markdown の正規化" "$HTML_DEC" "$HTML_FLAT"
   decode_run "markdown の文字参照・CSS エスケープデコード" 1 1 "$MD_STRIPPED" "$HTML_DEC"
   flatten_run "markdown の正規化 (CSS エスケープ解釈後)" "$HTML_DEC" "$HTML_FLAT_CSS"
 done
+MD_FILES="$MD_OK"
+violation_list "unverifiable encoding (NUL byte) found in official examples" "$MD_NUL_LIST"
+violation_list "raw HTML found in markdown" "$MD_RAW_LIST"
+
+# 一致したファイルの収集と報告 (HTML の検査と markdown の検査が共有する)。
+#   hits_grep <検査名> <正規化コピー> <grep のオプションと式...>: コピーに grep (-a -n を足す) を掛け、一致した行の行番号を hits_numbers でパスにして $HITS_PATHS へ追記する。
+#   hits_grep_css: $HTML_FLAT と $HTML_FLAT_CSS の両方に同じ grep を掛ける (CSS として解釈される文脈の検査)。
+#   hits_report <メッセージ>: $HITS_PATHS のパスを LC_ALL=C 順・重複なしで 1 件ずつ "<メッセージ>: <パス>" として報告し、一覧を空にする。1 つの検査は複数の grep を持ってよい。
+HITS_RAW="$TMPDIR_CHECK/hits-raw.txt"
+HITS_CUT="$TMPDIR_CHECK/hits-cut.txt"
+HITS_NUMS="$TMPDIR_CHECK/hits-nums.txt"
+HITS_PATHS="$TMPDIR_CHECK/hits-paths.txt"
+HITS_SORTED="$TMPDIR_CHECK/hits-sorted.txt"
+: > "$HITS_PATHS"
+# hits_numbers: $HITS_RAW (grep -n の出力。行番号:本文) の行番号を $HTML_ORDER のパスに直して $HITS_PATHS へ追記する。
+hits_numbers() {
+  _hn_st=0
+  cut -d: -f1 "$HITS_RAW" > "$HITS_CUT" 2> "$TMPDIR_CHECK/tool.err" || _hn_st=$?
+  if [ "$_hn_st" -ne 0 ]; then
+    tool_error "一致した行番号の取り出し" cut "$_hn_st" "$TMPDIR_CHECK/tool.err"
+  fi
+  LC_ALL=C sort -nu "$HITS_CUT" > "$HITS_NUMS" 2> "$TMPDIR_CHECK/tool.err" || _hn_st=$?
+  if [ "$_hn_st" -ne 0 ]; then
+    tool_error "一致した行番号の整列" sort "$_hn_st" "$TMPDIR_CHECK/tool.err"
+  fi
+  _hn_set="$NL"
+  while IFS= read -r _hn_n; do
+    _hn_set="$_hn_set$_hn_n$NL"
+  done < "$HITS_NUMS"
+  _hn_i=0
+  while IFS= read -r _hn_p; do
+    _hn_i=$((_hn_i + 1))
+    case "$_hn_set" in
+      *"$NL$_hn_i$NL"*) printf '%s\n' "$_hn_p" >> "$HITS_PATHS" ;;
+    esac
+  done < "$HTML_ORDER"
+}
+hits_grep() {
+  _hg_name="$1"
+  _hg_file="$2"
+  shift 2
+  if gr "$_hg_name" -an "$@" "$_hg_file" > "$HITS_RAW"; then
+    hits_numbers
+  fi
+}
+hits_grep_css() {
+  _hc_name="$1"
+  shift
+  hits_grep "$_hc_name" "$HTML_FLAT" "$@"
+  hits_grep "$_hc_name" "$HTML_FLAT_CSS" "$@"
+}
+hits_report() {
+  if [ -s "$HITS_PATHS" ]; then
+    sort_union "$1 (整列)" "$HITS_SORTED" "$HITS_PATHS"
+    violation_list "$1" "$HITS_SORTED"
+    : > "$HITS_PATHS"
+  fi
+}
 
 # 開始タグの属性 walker (全ての「タグ内の属性」検査で共有する):
 #   <タグ名 区切り ($H_ATTR)* 目的の属性名 = ... の形で、整形式の属性を 1 つずつ辿る。
@@ -1989,12 +2276,15 @@ res_any_re() {
 res_nav_re() {
   printf '%s' "<[a-z][^[:space:]/>]*$HS+($H_ATTR)*(href|xlink:href)$HW=$HW[\"']?$HWC$1"
 }
-H_NAV_OK='^<(a|area)([[:space:]/]|$)'
+H_NAV_OK='^[0-9]+:<(a|area)([[:space:]/]|$)'
 
-# nav_remote <検査名> <URL の先頭形>: <a> / <area> 以外の href / xlink:href の値が URL で始まれば 0。
-nav_remote() {
-  gr "$1 (href の抽出)" -oEi "$(res_nav_re "$2")" "$HTML_FLAT" > "$TMPDIR_CHECK/nav-href.txt" || return 1
-  gr "$1 (a / area の除外)" -vEi "$H_NAV_OK" "$TMPDIR_CHECK/nav-href.txt" > /dev/null
+# nav_hits <検査名> <URL の先頭形>: <a> / <area> 以外の href / xlink:href の値が URL で始まる行の行番号を hits_numbers で $HITS_PATHS へ足す。
+#   抽出は grep -on (一致ごとに「行番号:開始タグの断片」) なので、除外の式 (H_NAV_OK) も行番号の接頭辞を持つ。
+nav_hits() {
+  gr "$1 (href の抽出)" -onEi "$(res_nav_re "$2")" "$HTML_FLAT" > "$TMPDIR_CHECK/nav-href.txt" || return 0
+  if gr "$1 (a / area の除外)" -vEi "$H_NAV_OK" "$TMPDIR_CHECK/nav-href.txt" > "$HITS_RAW"; then
+    hits_numbers
+  fi
 }
 
 # url() / src() / image-set() / image() / cross-fade() は style 以外の属性でも資源を読み込む (SVG の fill / filter / mask /
@@ -2017,15 +2307,13 @@ res_url_re() {
   printf '%s' "<[a-z][^[:space:]/>]*$HS+($H_ATTR)*$H_ANAME$HW=$HW(\"[^\"]*($_uf|$_isd)|'[^']*($_uf|$_iss)|([^[:space:]>\"'][^[:space:]>]*)?($_uf|$_isu))"
 }
 
-if gr "リソース属性 (http(s):)" -Ei "$(res_any_re "$H_URL_R")" "$HTML_FLAT" > /dev/null \
-  || nav_remote "href / xlink:href (http(s):)" "$H_URL_R"; then
-  fail "remote resource attribute found in official examples"
-fi
+hits_grep "リソース属性 (http(s):)" "$HTML_FLAT" -Ei "$(res_any_re "$H_URL_R")"
+nav_hits "href / xlink:href (http(s):)" "$H_URL_R"
+hits_report "remote resource attribute found in official examples"
 
-if gr "リソース属性 (//)" -Ei "$(res_any_re "$H_URL_P")" "$HTML_FLAT" > /dev/null \
-  || nav_remote "href / xlink:href (//)" "$H_URL_P"; then
-  fail "protocol-relative resource attribute found in official examples"
-fi
+hits_grep "リソース属性 (//)" "$HTML_FLAT" -Ei "$(res_any_re "$H_URL_P")"
+nav_hits "href / xlink:href (//)" "$H_URL_P"
+hits_report "protocol-relative resource attribute found in official examples"
 
 # <meta content> (content は meta 専用の属性。他の要素では検査しない)
 #   (a) 値の中のどこかに http(s)://: 引用符あり (閉じ引用符まで) と、引用符なし (空白か > まで) の両方。
@@ -2045,33 +2333,28 @@ H_HEQ_A="http-equiv$HW=$HW(\"refresh\"|'refresh'|refresh[[:space:]])$HS*"
 H_HEQ_B="http-equiv$HW=$HW(\"refresh\"|'refresh'|refresh([[:space:]>]|\$))"
 H_META_REF_A="<meta$HS+($H_ATTR)*$H_HEQ_A($H_ATTR)*content$HW=$HW[\"']?$HW$H_REFV"
 H_META_REF_B="$H_META(\"$HW$H_REFV[^\"]*\"$HS*|'$HW$H_REFV[^']*'$HS*|$HW$H_REFV[^[:space:]>]*[[:space:]]+)($H_ATTR)*$H_HEQ_B"
-if gr "meta content (http(s)://)" -Ei "$H_META(\"[^\"]*|'[^']*|[^[:space:]>]*)$H_FULL_R" "$HTML_FLAT" > /dev/null \
-  || gr "meta refresh (http-equiv が先)" -Ei "$H_META_REF_A" "$HTML_FLAT" > /dev/null \
-  || gr "meta refresh (content が先)" -Ei "$H_META_REF_B" "$HTML_FLAT" > /dev/null; then
-  fail "remote URL found in meta content of official examples"
-fi
+hits_grep "meta content (http(s)://)" "$HTML_FLAT" -Ei "$H_META(\"[^\"]*|'[^']*|[^[:space:]>]*)$H_FULL_R"
+hits_grep "meta refresh (http-equiv が先)" "$HTML_FLAT" -Ei "$H_META_REF_A"
+hits_grep "meta refresh (content が先)" "$HTML_FLAT" -Ei "$H_META_REF_B"
+hits_report "remote URL found in meta content of official examples"
 
 # inline style 内の url(https://...) / url(//...)
 # 値は引用符あり (閉じ引用符まで) でも引用符なし (空白か > まで) でもよい。
 # CSS として解釈される文脈なので、CSS エスケープを解釈したコピーも読む (url(\68ttps://…))。
-if gr "inline style の remote url()" -Ei 'style[[:space:]]*=[[:space:]]*(["'"'"'][^"'"'"']*|[^[:space:]>]*)url\([[:space:]]*'"$H_Q?$HC$H_FULL_R" "$HTML_FLAT" "$HTML_FLAT_CSS" > /dev/null; then
-  fail "remote url() found in inline style of official examples"
-fi
+hits_grep_css "inline style の remote url()" -Ei 'style[[:space:]]*=[[:space:]]*(["'"'"'][^"'"'"']*|[^[:space:]>]*)url\([[:space:]]*'"$H_Q?$HC$H_FULL_R"
+hits_report "remote url() found in inline style of official examples"
 
-if gr "inline style の protocol-relative url()" -Ei 'style[[:space:]]*=[[:space:]]*(["'"'"'][^"'"'"']*|[^[:space:]>]*)url\([[:space:]]*'"$H_Q?$HC$H_FULL_P" "$HTML_FLAT" "$HTML_FLAT_CSS" > /dev/null; then
-  fail "protocol-relative url() found in inline style of official examples"
-fi
+hits_grep_css "inline style の protocol-relative url()" -Ei 'style[[:space:]]*=[[:space:]]*(["'"'"'][^"'"'"']*|[^[:space:]>]*)url\([[:space:]]*'"$H_Q?$HC$H_FULL_P"
+hits_report "protocol-relative url() found in inline style of official examples"
 
 # 上の inline style の 2 検査のあとで、style 以外の属性も含む任意の属性を検査する
 # (style の従来形は上のメッセージのまま。http: / \\ など上で拾えない形はここで拾う)。
 # こちらも CSS として解釈される文脈なので、CSS エスケープを解釈したコピーも読む。
-if gr "属性の remote url()" -Ei "$(res_url_re "$H_URL_R")" "$HTML_FLAT" "$HTML_FLAT_CSS" > /dev/null; then
-  fail "remote url() found in attribute of official examples"
-fi
+hits_grep_css "属性の remote url()" -Ei "$(res_url_re "$H_URL_R")"
+hits_report "remote url() found in attribute of official examples"
 
-if gr "属性の protocol-relative url()" -Ei "$(res_url_re "$H_URL_P")" "$HTML_FLAT" "$HTML_FLAT_CSS" > /dev/null; then
-  fail "protocol-relative url() found in attribute of official examples"
-fi
+hits_grep_css "属性の protocol-relative url()" -Ei "$(res_url_re "$H_URL_P")"
+hits_report "protocol-relative url() found in attribute of official examples"
 
 # inline style の値の中の、remote で始まる文字列 (url( / image-set( の外でも: --u:'https://…' に image-set(var(--u) 1x) が続くと画像を読み込む)。
 # style 属性だけが対象 (他の属性の title="'https://example.com'" は通る)。文字列の引用符 = 属性が使っていない種類のリテラル、または文字参照 (H_QR)。
@@ -2080,21 +2363,17 @@ fi
 # 引用符の直前が = でないことは直前の 1 文字を見るだけ)。CSS エスケープを解釈したコピーも読む ('\68ttps://…' は CSS の文字列で https://… になる)。
 # 過検出: style="content:'https://example.com'" のような、読み込みに使われない文字列も違反になる。
 H_STYLE_STR="(\"([^\"]*[^\"=[:space:]])?$HW('|$H_QR)|'([^']*[^'=[:space:]])?$HW(\"|$H_QR)|([^[:space:]>\"'=]|[^[:space:]>\"'][^[:space:]>]*[^[:space:]>=])$H_Q)"
-if gr "inline style の文字列の remote URL" -Ei "<[a-z][^[:space:]/>]*$HS+($H_ATTR)*style$HW=$HW$H_STYLE_STR$HWC$H_URL_RP" "$HTML_FLAT" "$HTML_FLAT_CSS" > /dev/null; then
-  fail "remote URL string found in inline style of official examples"
-fi
+hits_grep_css "inline style の文字列の remote URL" -Ei "<[a-z][^[:space:]/>]*$HS+($H_ATTR)*style$HW=$HW$H_STYLE_STR$HWC$H_URL_RP"
+hits_report "remote URL string found in inline style of official examples"
 
-if gr "<script" -Ei '<script' "$HTML_FLAT" > /dev/null; then
-  fail "<script> found in official examples"
-fi
+hits_grep "<script" "$HTML_FLAT" -Ei '<script'
+hits_report "<script> found in official examples"
 
-if gr "<style" -Ei '<style' "$HTML_FLAT" > /dev/null; then
-  fail "<style> found in official examples"
-fi
+hits_grep "<style" "$HTML_FLAT" -Ei '<style'
+hits_report "<style> found in official examples"
 
-if gr "javascript:" -Ei "$H_JS" "$HTML_FLAT" > /dev/null; then
-  fail "javascript: URL found in official examples"
-fi
+hits_grep "javascript:" "$HTML_FLAT" -Ei "$H_JS"
+hits_report "javascript: URL found in official examples"
 
 # inline event handler (on*=)
 #   (a) 値が引用符あり: on[a-z]+ = " / ' はどこに現れても検出する (任意の on* 名・大小文字無視)
@@ -2102,10 +2381,9 @@ fi
 #       本文・属性値の中の文字列と区別できないため、開始タグの「属性位置」にある場合だけ検出する。
 #       上の属性 walker で on[a-z]+ = の手前まで辿る。本文 (> のあと) は対象外。
 #       handler 名の一覧は持たない (onsecuritypolicyviolation= 等も検出する)。
-if gr "inline event handler (引用符あり)" -Ei "[[:space:]/\"']on[a-z]+$HW=$HW[\"']" "$HTML_FLAT" > /dev/null \
-  || gr "inline event handler (引用符なし)" -Ei "<[a-z][^[:space:]/>]*$HS+($H_ATTR)*on[a-z]+$HW=" "$HTML_FLAT" > /dev/null; then
-  fail "inline event handler (on*=) found in official examples"
-fi
+hits_grep "inline event handler (引用符あり)" "$HTML_FLAT" -Ei "[[:space:]/\"']on[a-z]+$HW=$HW[\"']"
+hits_grep "inline event handler (引用符なし)" "$HTML_FLAT" -Ei "<[a-z][^[:space:]/>]*$HS+($H_ATTR)*on[a-z]+$HW="
+hits_report "inline event handler (on*=) found in official examples"
 
 # 8. ネイティブ要素の div 再実装が存在しない (単一・二重引用符・引用符なし)
 #    role は空白区切りの token list なので、いずれかの token が button なら違反
@@ -2114,22 +2392,19 @@ fi
 #    大小文字は区別しない (<DIV ROLE=BUTTON>)。タグは正規化コピーで複数行も検査する。
 #    role は属性 walker で属性名として到達するため、data-role="button" や title 内の
 #    role=button は対象外。
-if gr "role=button" -Ei "<(div|span)$HS+($H_ATTR)*role$HW=$HW(\"([^\"]*[[:space:]])?button([[:space:]][^\"]*)?\"|'([^']*[[:space:]])?button([[:space:]][^']*)?'|button([[:space:]>]|\$))" "$HTML_FLAT" > /dev/null; then
-  fail 'role="button" reimplementation found in official examples'
-fi
+hits_grep "role=button" "$HTML_FLAT" -Ei "<(div|span)$HS+($H_ATTR)*role$HW=$HW(\"([^\"]*[[:space:]])?button([[:space:]][^\"]*)?\"|'([^']*[[:space:]])?button([[:space:]][^']*)?'|button([[:space:]>]|\$))"
+hits_report 'role="button" reimplementation found in official examples'
 
 # 8b. ネスト文書は official examples に置かない (srcdoc や data: の文書は中身を確実には検査できない)
 #    (a) srcdoc 属性: どの要素でも、開始タグの属性名の位置にあれば違反 (値あり・引用符なし・値なし)。
 #        data-srcdoc= や title="srcdoc=y" のような属性名でない出現は対象外。
 #    (b) <iframe> / <frame> / <object> / <embed> の src / data の先頭が data: (引用符内の先頭の空白は許可)。
 #        他の要素の data: (<img src="data:image/svg+xml,…"> / <link rel=icon href="data:,">) は許可。
-if gr "srcdoc" -Ei "<[a-z][^[:space:]/>]*$HS+($H_ATTR)*srcdoc([[:space:]/>=]|\$)" "$HTML_FLAT" > /dev/null; then
-  fail "srcdoc attribute found in official examples"
-fi
+hits_grep "srcdoc" "$HTML_FLAT" -Ei "<[a-z][^[:space:]/>]*$HS+($H_ATTR)*srcdoc([[:space:]/>=]|\$)"
+hits_report "srcdoc attribute found in official examples"
 
-if gr "data: URL の文書" -Ei "<(iframe|frame|object|embed)$HS+($H_ATTR)*(src|data)$HW=$HW[\"']?$HWC$H_DATA" "$HTML_FLAT" > /dev/null; then
-  fail "data: URL document found in official examples"
-fi
+hits_grep "data: URL の文書" "$HTML_FLAT" -Ei "<(iframe|frame|object|embed)$HS+($H_ATTR)*(src|data)$HW=$HW[\"']?$HWC$H_DATA"
+hits_report "data: URL document found in official examples"
 
 # 8b'. <link> の data: stylesheet は official examples に置かない (内容を検査できない)。
 #    rel の値が stylesheet を空白区切りの token として含み (引用符あり・なし、大小文字は無視)、href の先頭が
@@ -2140,17 +2415,15 @@ H_LINK_REL_A="rel$HW=$HW($H_REL_Q$HS*|stylesheet[[:space:]]+)"
 H_LINK_REL_B="rel$HW=$HW($H_REL_Q|stylesheet([[:space:]>]|\$))"
 H_LINK_HREF_A="href$HW=$HW[\"']?$HWC$H_DATA"
 H_LINK_HREF_B="href$HW=$HW(\"$HWC$H_DATA[^\"]*\"$HS*|'$HWC$H_DATA[^']*'$HS*|$H_DATA[^[:space:]>]*[[:space:]]+)"
-if gr "data: URL の stylesheet (rel が先)" -Ei "<link$HS+($H_ATTR)*$H_LINK_REL_A($H_ATTR)*$H_LINK_HREF_A" "$HTML_FLAT" > /dev/null \
-  || gr "data: URL の stylesheet (href が先)" -Ei "<link$HS+($H_ATTR)*$H_LINK_HREF_B($H_ATTR)*$H_LINK_REL_B" "$HTML_FLAT" > /dev/null; then
-  fail "data: URL stylesheet found in official examples"
-fi
+hits_grep "data: URL の stylesheet (rel が先)" "$HTML_FLAT" -Ei "<link$HS+($H_ATTR)*$H_LINK_REL_A($H_ATTR)*$H_LINK_HREF_A"
+hits_grep "data: URL の stylesheet (href が先)" "$HTML_FLAT" -Ei "<link$HS+($H_ATTR)*$H_LINK_HREF_B($H_ATTR)*$H_LINK_REL_B"
+hits_report "data: URL stylesheet found in official examples"
 
 # 8b''. server-side include (<!--#include / <!--#exec 等) は official examples に置かない。サーバが取り込むファイルは
 #    解決できず、exec はサーバでコマンドを実行する。<!--# の直後が ASCII 英字のとき違反 (大小文字は無視)。
 #    <!-- #region -->、<!--# x -->、条件付きコメント <!--[if IE]> は許可。
-if gr "server-side include" -Ei '<!--#[a-z]' "$HTML_FLAT" > /dev/null; then
-  fail "server-side include directive found in official examples"
-fi
+hits_grep "server-side include" "$HTML_FLAT" -Ei '<!--#[a-z]'
+hits_report "server-side include directive found in official examples"
 
 # 8b''. (続き) server-side template tag は official examples に置かない。サーバが解釈するコードで、ここでは内容を検査できない。
 #    (a) 正規化コピー上の <? と <% (リテラル): <?php … ?> / <?= … ?> / <% … %>。コード例の &lt;?php は < が
@@ -2159,22 +2432,31 @@ fi
 #        {# ... #} はコメントで出力から消えるので、<scr{# x #}ipt> は <script> に、on{##}error= は on 属性になる)。
 #        テンプレートエンジンはソースを読むので、正規化・デコードしたコピーではなく生のファイルを見る
 #        (コード例の &#123;&#123; は通る)。
-if gr "server-side template tag" -E '<[?%]' "$HTML_FLAT" > /dev/null \
-  || gr "server-side template 構文 ({{ / {% / {#)" -E '\{[{%#]' $HTML_FILES > /dev/null; then
-  fail "server-side template tag found in official examples"
+hits_grep "server-side template tag" "$HTML_FLAT" -E '<[?%]'
+if gr "server-side template 構文 ({{ / {% / {#)" -alE '\{[{%#]' $HTML_FILES /dev/null >> "$HITS_PATHS"; then
+  :
 fi
+hits_report "server-side template tag found in official examples"
 
 # 8b''. (続き 2) markdown の {{ と {% と {#。(b) と同じ理由で生のテキストを見る。Jekyll (Liquid)・Eleventy・Hugo・Zola・MkDocs 等の静的サイト
 #    生成ツールは markdown renderer の前に、ソースへテンプレートエンジンを走らせる。コードブロックの中も展開するので、
 #    コードの除去はせず、散文・inline code・fenced code のどこでも { の直後が { % # のどれかなら違反 (最初の 1 件のパスと行番号を出す)。
 #    表示したいときは、コードの外で &#123;&#123; と書く。/dev/null は、一覧が空でも grep が標準入力を読まず、
 #    常にパスを出力するための追加のオペランド (-a: 不正なバイト列のファイルでも「Binary file matches」ではなく行を出させる)。
+# 1 ファイルにつき最初の 1 件 ("<パス>:<行>")。-l で一致したファイルを挙げ、そのファイルだけ -n で最初の行を取る。
 MD_TPL="$TMPDIR_CHECK/md-template.txt"
-if gr "server-side template 構文 (markdown の {{ / {% / {#)" -anE '\{[{%#]' $MD_FILES /dev/null > "$MD_TPL"; then
-  IFS= read -r MD_TLINE < "$MD_TPL"
-  MD_TREST="${MD_TLINE#*:}"
-  fail "server-side template tag found in markdown: ${MD_TLINE%%:*}:${MD_TREST%%:*}"
+MD_TPL_FILES="$TMPDIR_CHECK/md-template-files.txt"
+MD_TPL_LIST="$TMPDIR_CHECK/md-template-list.txt"
+: > "$MD_TPL_LIST"
+if gr "server-side template 構文 (markdown の {{ / {% / {#)" -alE '\{[{%#]' $MD_FILES /dev/null > "$MD_TPL_FILES"; then
+  while IFS= read -r f; do
+    gr "server-side template 構文 (markdown の {{ / {% / {#。最初の行)" -anE '\{[{%#]' "$f" /dev/null > "$MD_TPL" || :
+    IFS= read -r MD_TLINE < "$MD_TPL"
+    MD_TREST="${MD_TLINE#*:}"
+    printf '%s:%s\n' "${MD_TLINE%%:*}" "${MD_TREST%%:*}" >> "$MD_TPL_LIST"
+  done < "$MD_TPL_FILES"
 fi
+violation_list "server-side template tag found in markdown" "$MD_TPL_LIST"
 
 # 8b''. (続き 3) markdown の属性リスト構文 (部品と自己テストは上の 7b')。kramdown (IAL・ALD・拡張)・Python-Markdown (attr_list。コロンなしの { onclick=x } も)・markdown-it-attrs・
 #    Pandoc (属性と、コードの直後の {=html} という raw 属性) は、{ } の中の key=value を要素の属性にし、raw 属性は内容をそのまま HTML として出力する。
@@ -2189,19 +2471,22 @@ fi
 #    (R): 参照定義の title の中の「空白 名前=」・定義に見えるだけの行 (ラベルとコロンの後ろの文章に名前=)・定義の次の行 (空行なし) の文章や見出しの名前=・無害な width=40px・
 #    MultiMarkdown が読まない形 (destination が行末で属性が次の行のインライン、次の行の title、閉じない括弧、インデントしたコードの中の定義)。
 #    扱わないもの: 上の 5 つの renderer (kramdown・Python-Markdown・markdown-it-attrs・Pandoc・MultiMarkdown 6) 以外の拡張と、5 つの renderer の上記以外の記法。
+MD_ATTR_LIST="$TMPDIR_CHECK/md-attr-list.txt"
+: > "$MD_ATTR_LIST"
 for f in $MD_FILES; do
   md_attr_run "markdown の属性リスト構文" "$f" "$MD_ATTR"
   if [ -s "$MD_ATTR" ]; then
     IFS= read -r MD_ALINE < "$MD_ATTR"
-    fail "attribute list syntax found in markdown: $f:$MD_ALINE"
+    printf '%s:%s\n' "$f" "$MD_ALINE" >> "$MD_ATTR_LIST"
   fi
 done
+violation_list "attribute list syntax found in markdown" "$MD_ATTR_LIST"
 
 # 8b'''. stylesheet の <link> の href は .css で終わること (? / # 以降と、引用符内の前後の空白は許容)。
 #    rel が stylesheet を空白区切りの token として含み、href を持つ <link> だけが対象 (href なしや他の rel は無視)。
 #    href が 2 つ以上ある stylesheet の <link> も違反: HTML parser は最初の href だけを使うので、どれかが .css で
 #    終わっても、最初の href が .css とは限らない (<link rel=stylesheet href="zz.txt" href="ok.css">)。
-#    nav_remote と同じ形: 開始タグを grep -o で 1 件ずつ中間ファイルへ取り出し (属性 walker で辿り、末尾の
+#    nav_hits と同じ形: 開始タグを grep -on で 1 件ずつ (行番号つきで) 中間ファイルへ取り出し (属性 walker で辿り、末尾の
 #    属性・/ ・> までを 1 件とする)、stylesheet のもの、href が複数のもの、href を持つものへ絞り、.css で終わるものを
 #    grep -v で除外する。属性名の位置だけを見るので data-href= は href ではない。remote と data: は上で先に失敗する。
 LINK_TAGS="$TMPDIR_CHECK/link-tags.txt"
@@ -2214,14 +2499,18 @@ H_CSS_HREF_S="'[^'?#]*[.]css([?#][^']*)?$HW'"
 H_CSS_HREF_U="([^[:space:]>\"'?#][^[:space:]>?#]*)?[.]css([?#][^[:space:]>]*)?[[:space:]>]"
 H_LINK_HREF_CSS="href$HW=$HW($H_CSS_HREF_D|$H_CSS_HREF_S|$H_CSS_HREF_U)"
 H_LINK_HREF_TWICE="href($HS+|$HW=$HW$H_QVAL$HS*|$HW=$HW$H_UVAL[[:space:]]+)($H_ATTR)*href([[:space:]/>=]|\$)"
-if gr "<link> の抽出" -oEi "<link$HS+($H_ATTR)*$H_LINK_TAIL" "$HTML_FLAT" > "$LINK_TAGS" \
-  && gr "stylesheet の <link>" -Ei "^<link$HS+($H_ATTR)*$H_LINK_REL_B" "$LINK_TAGS" > "$LINK_STYLE"; then
-  if gr "stylesheet の <link> の href の重複" -Ei "^<link$HS+($H_ATTR)*$H_LINK_HREF_TWICE" "$LINK_STYLE" > /dev/null \
-    || { gr "href を持つ stylesheet の <link>" -Ei "^<link$HS+($H_ATTR)*$H_LINK_HREF_ANY" "$LINK_STYLE" > "$LINK_HREF" \
-      && gr "stylesheet の href (.css 以外)" -vEi "^<link$HS+($H_ATTR)*$H_LINK_HREF_CSS" "$LINK_HREF" > /dev/null; }; then
-    fail "non-.css stylesheet link found in official examples"
+H_LP='^[0-9]+:'
+if gr "<link> の抽出" -onEi "<link$HS+($H_ATTR)*$H_LINK_TAIL" "$HTML_FLAT" > "$LINK_TAGS" \
+  && gr "stylesheet の <link>" -Ei "$H_LP<link$HS+($H_ATTR)*$H_LINK_REL_B" "$LINK_TAGS" > "$LINK_STYLE"; then
+  if gr "stylesheet の <link> の href の重複" -Ei "$H_LP<link$HS+($H_ATTR)*$H_LINK_HREF_TWICE" "$LINK_STYLE" > "$HITS_RAW"; then
+    hits_numbers
+  fi
+  if gr "href を持つ stylesheet の <link>" -Ei "$H_LP<link$HS+($H_ATTR)*$H_LINK_HREF_ANY" "$LINK_STYLE" > "$LINK_HREF" \
+    && gr "stylesheet の href (.css 以外)" -vEi "$H_LP<link$HS+($H_ATTR)*$H_LINK_HREF_CSS" "$LINK_HREF" > "$HITS_RAW"; then
+    hits_numbers
   fi
 fi
+hits_report "non-.css stylesheet link found in official examples"
 
 # 8c. XML として解釈される文書型は official examples に置かない。名前空間の接頭辞・実体・処理命令が
 #    あり、ここの grep では確実に検査できない (<svg:script> や外部実体など)。.html に埋め込んだ
@@ -2230,15 +2519,13 @@ fi
 # 探索は 0 の scan_set (CSS・HTML と同じ): 名前が .svg 等のリンクも、リンク先を読むため対象にする。
 #    先頭が <? のファイル (XML 宣言・サーバ側スクリプト。拡張子は問わない。7a の内容判定) は同じ扱いにする ($SNIFF_XML)。
 sort_union "検査できない文書型の和集合" "$XML_LIST" "$XML_SCAN_LIST" "$SNIFF_XML"
-if [ -s "$XML_LIST" ]; then
-  IFS= read -r UNVERIFIABLE_PATH < "$XML_LIST"
-  fail "unverifiable document type found in official examples: $UNVERIFIABLE_PATH"
-fi
+violation_list "unverifiable document type found in official examples" "$XML_LIST"
 
 # 9. src/50-forms.css の text-field :where() リストは重複箇所で同一内容に保つ
 #    (2箇所更新ルール。更新漏れはここで検出する。仕様は同ファイルのコメント参照)
 if ! awk '/^[[:space:]]*:where\(/{n++;capture=1;buf="";next} /^[[:space:]]*\)/{if(capture){capture=0;if(n==1){first=buf}else if(buf!=first){exit 1}};next} capture{buf=buf $0 "\n"} END{if(n<2){exit 1}}' src/50-forms.css; then
-  fail "src/50-forms.css の :where() リストが重複箇所で不一致です (全箇所を同一に更新してください)"
+  violation "src/50-forms.css の :where() リストが重複箇所で不一致です (全箇所を同一に更新してください)"
 fi
 
+gate_end
 echo "VERIFY OK — executable supply-chain attack surface は検出されませんでした"
