@@ -1,4 +1,4 @@
-/* Nativum 0.2.0 — Design Tokens */
+/* Nativum 0.2.1 — Design Tokens */
 /* 主要デザイン値はすべてCSS Custom Propertiesとして公開する。 */
 /* アプリケーションは :root でトークンを上書きするだけでテーマを変更できる。 */
 /* Core が消費しないトークンは override-only (ホストアプリ用の予約) として公開する。 */
@@ -95,7 +95,8 @@
     --nv-color-on-primary: #ffffff;
 
     --nv-color-danger: #dc2626;
-    /* override-only: Core では未使用。ホストアプリ用の予約トークン */
+    /* alias 以外に直接の var() consumer は無いが、--nv-color-danger-strong-hover の base。
+       Core は .nv-danger の hover・active でその alias を消費する。 */
     --nv-color-danger-hover: #b91c1c;
     --nv-color-on-danger: #ffffff;
 
