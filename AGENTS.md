@@ -129,6 +129,7 @@ Full gate, identical to the steps of `.github/workflows/ci.yml`:
 - `docs/components/*.md` skeleton (English headings): Purpose → Native primitive → Required markup → Optional classes → Supported interactions → Accessibility → Progressive enhancements → Fallback behavior → Examples → Anti-patterns. `docs/patterns/*.md`: `## Purpose`, then Japanese headings (構成要素, 完成例, フォールバック, アンチパターン; `server-actions.md` uses numbered patterns).
 - `skills/nativum-ui/references/components/*.md` skeleton (Japanese headings): 目的 → ネイティブprimitive → Required markup → Nativum classes → 動作 (ネイティブのinteraction) → フォールバック → Anti-patterns → 詳細 (a few add Accessibility). `references/patterns/*.md`: シナリオ → 必要component → 構造の要点 → Nativum外の実装境界 (+ 補足).
 - The skill is vendored without the repo and is self-contained: `references/` is the agent-canonical API and its rule is "a class or token not in `references/` does not exist". Every public `.nv-*` class in `src/` must be documented in both `docs/components/` and `references/components/` (utilities live in `utilities.md`, with a row in the `SKILL.md` 参照ファイル table). Skill files must not point readers at `docs/…` or `src/…`, nor at repo-level `examples/` files the skill does not ship; the `## 詳細` footer ("この Skill 内の該当 section が正本") is the standard closing.
+- Every `--nv-*` token in `src/20-tokens.css` is public API and must be documented in both `docs/tokens.md` and `skills/nativum-ui/references/tokens.md`; keep the `override-only` markers consistent with actual `var()` consumption in `src/*.css`.
 
 ### Change checklists
 
