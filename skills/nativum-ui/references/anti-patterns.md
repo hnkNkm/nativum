@@ -17,7 +17,7 @@ Web Platformが提供しない状態管理を、checkbox / radioの `:checked` �
 
 ## Unsupported Components
 
-v0.1では原則として以下を対象外とする。各項目は `Status: Unsupported / Reason: / Do not:` 形式のnegative specificationである。
+v0.2.0 では原則として以下を対象外とする。各項目は `Status: Unsupported / Reason: / Do not:` 形式のnegative specificationである。
 
 ### Tabs (complex Tabs)
 

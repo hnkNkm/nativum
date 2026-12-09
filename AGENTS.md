@@ -24,7 +24,7 @@ flowchart LR
   S -. "class and token names" .-> K["docs/ + skills/nativum-ui/"]
 ```
 
-**Build is banner + `cat`.** A 10-line comment header carrying the version, then each file in `FILES` preceded by one blank line; `SHA256SUMS` is `sha256sum` (or `shasum -a 256`) of `nativum.css`. No preprocessing, minification, or source maps. `FILES` is the only ordering source and the only inclusion list: a `src/NN-*.css` file missing from it never reaches `dist/`, and you must not count on the build to flag the omission, so list new files there first. `dist/` is the release artifact, so it is committed and must byte-match a fresh build.
+**Build is banner + `cat`.** A 10-line comment header carrying the version, then each file in `FILES` preceded by one blank line; `SHA256SUMS` is `sha256sum` (or `shasum -a 256`) of `nativum.css`. No preprocessing, minification, or source maps. `FILES` is the only ordering source and the only inclusion list: a `src/NN-*.css` file missing from it never reaches `dist/`, and `tools/build.sh` now fails when a `src/[0-9]*.css` file is not listed in `FILES`; still list new files there first. `dist/` is the release artifact, so it is committed and must byte-match a fresh build.
 
 **Cascade layers.** `src/00-layer.css` declares the order once; every other rule lives inside one of these layers. There is no unlayered CSS, so unlayered host CSS always wins.
 
@@ -69,7 +69,7 @@ flowchart LR
 | `.github/` | `workflows/{ci,release}.yml`, `release-notes/v<version>.md` |
 | `.opencode/` | `opencode.json` wiring `playwright-mcp`; its own `.gitignore` excludes `node_modules`, `package*.json`, `bun.lock` |
 
-Ignored local state: `.direnv/`, `result*`, `.playwright-mcp/`, `.opencode/node_modules/`, `.vscode/`, `.idea/`, `.DS_Store`.
+Ignored local state: `.direnv/`, `result*`, `.playwright-mcp/`, `.omp/`, `.opencode/node_modules/`, `.opencode/package*.json`, `.opencode/bun.lock`, `.opencode/.gitignore`, `.vscode/`, `.idea/`, `.DS_Store`.
 
 ## Development Commands
 

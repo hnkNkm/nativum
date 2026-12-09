@@ -4,14 +4,14 @@
 
 管理ダッシュボードのパターン。`nv-container` / `nv-nav` によるページ骨格、`nv-grid` の統計カード、`table`、`nv-pagination`、アカウント popover（`nv-dropdown-trigger` / `nv-dropdown` / `--nv-anchor`）を組み合わせる。
 
-**`examples/dashboard.html` が Nativum v0.1 の reference implementation である**。完全な実装はそちらを参照し、本パターンはその構成の解説と要点の抜粋を提供する。
+**`examples/dashboard.html` が Nativum v0.2.0 の reference implementation である**。完全な実装はそちらを参照し、本パターンはその構成の解説と要点の抜粋を提供する。
 
 ## 構成要素
 
 | 要素 | 使用する API / クラス |
 |---|---|
 | ページ骨格 | `<header class="nv-container">`（nav）+ `<main class="nv-container nv-stack-lg">` |
-| ヘッダーナビ | `<nav class="nv-nav nv-cluster-between">` + `aria-current="page"` |
+| ヘッダーナビ | `<nav class="nv-nav nv-cluster nv-cluster-between">` + `aria-current="page"` |
 | アカウント popover | `style="--nv-anchor: --nv-anchor-account"` のスコープ内に `nv-dropdown-trigger`（`popovertarget` 付き）+ `nv-dropdown nv-dropdown-end`（`popover` 付き） |
 | 統計カード | `<section class="nv-grid">` + `.nv-card nv-stack-sm`（指標の数字は `<strong>`、変化は `nv-badge-*`、ストレージ等は `<meter>`） |
 | テーブル | `.nv-table-scroll`（横スクロールラッパー）+ `table` / `thead` / `th scope="col"` / `td` |
@@ -75,7 +75,7 @@
 </head>
 <body>
   <header class="nv-container" style="padding-block: 1rem">
-    <nav class="nv-nav nv-cluster-between" aria-label="Main">
+    <nav class="nv-nav nv-cluster nv-cluster-between" aria-label="Main">
       <span class="nv-cluster" style="gap: var(--nv-space-2)">
         <strong>Acme Admin</strong>
         <a href="/dashboard" aria-current="page">Dashboard</a>
