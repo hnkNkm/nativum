@@ -1,5 +1,5 @@
 /*
- * Nativum Native Web UI System — v0.2.1
+ * Nativum Native Web UI System — v0.3.0
  *
  * Passive, zero-JavaScript. HTML + CSS only.
  * No third-party runtime dependencies.
@@ -9,7 +9,7 @@
  * License: MIT — see LICENSE
  */
 
-/* Nativum 0.2.1 — Cascade Layer order */
+/* Nativum 0.3.0 — Cascade Layer order */
 
 @layer
   nativum.reset,
@@ -22,7 +22,7 @@
   nativum.utilities,
   nativum.print;
 
-/* Nativum 0.2.1 — Reset */
+/* Nativum 0.3.0 — Reset */
 /* 依存ライブラリは使わない。必要最小限のUA差の平準化のみを行う。 */
 
 @layer nativum.reset {
@@ -64,7 +64,7 @@
   }
 }
 
-/* Nativum 0.2.1 — Design Tokens */
+/* Nativum 0.3.0 — Design Tokens */
 /* 主要デザイン値はすべてCSS Custom Propertiesとして公開する。 */
 /* アプリケーションは :root でトークンを上書きするだけでテーマを変更できる。 */
 /* Core が消費しないトークンは override-only (ホストアプリ用の予約) として公開する。 */
@@ -309,7 +309,7 @@
   }
 }
 
-/* Nativum 0.2.1 — Base */
+/* Nativum 0.3.0 — Base */
 /* 標準HTML要素の自動スタイル。classを付けなくてもtypographyと基本要素が成立する。 */
 
 @layer nativum.base {
@@ -482,7 +482,7 @@
   }
 }
 
-/* Nativum 0.2.1 — Layout primitives */
+/* Nativum 0.3.0 — Layout primitives */
 /* nv- prefix付きの頻出layout primitiveのみ。utility framework化はしない。 */
 
 @layer nativum.layout {
@@ -573,7 +573,7 @@
   }
 }
 
-/* Nativum 0.2.1 — Forms */
+/* Nativum 0.3.0 — Forms */
 /* ネイティブのform controlをスタイルする。再実装しない。 */
 
 @layer nativum.forms {
@@ -814,7 +814,7 @@
   }
 }
 
-/* Nativum 0.2.1 — Components */
+/* Nativum 0.3.0 — Components */
 /* 独自の視覚的概念のみ nv- prefix を付ける。標準HTML要素は自動的にスタイルする。 */
 
 @layer nativum.components {
@@ -1406,7 +1406,7 @@
 
 }
 
-/* Nativum 0.2.1 — Motion */
+/* Nativum 0.3.0 — Motion */
 /* JavaScript Animation Library は使わない。CSSで宣言できるmotionのみ。 */
 /*
  * cross-document View Transition はCoreでは有効にしない。
@@ -1514,7 +1514,7 @@
   }
 }
 
-/* Nativum 0.2.1 — Print */
+/* Nativum 0.3.0 — Print */
 /* 印刷時はライト配色に固定し、反復するUI chromeを隠す。 */
 
 @layer nativum.print {
