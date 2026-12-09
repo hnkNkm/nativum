@@ -4,22 +4,22 @@
 
 `src/20-tokens.css` は Nativum の design token の唯一の正本（source of truth）である。このページはその内容を説明する人間向けドキュメントであり、値・宣言・テーマ規則に差異があれば CSS が優先する。
 
-`--nv-*` トークンは公開 API である。Nativum Core は色・余白・角丸・typography・timing をすべてこれらのトークン経由で参照し、ホストアプリは `:root` でトークンを上書きすることで、クラスを変更せずに外観を変えられる。トークンはすべて `@layer nativum.tokens` の `:root` で宣言される。Nativum はレイヤー外の CSS を持たないため、ホストアプリのレイヤー外 `:root` 宣言は常に Nativum のトークン層より優先される。
+`--nv-*` トークンは公開 API である。Nativum Core は色・余白・角丸・typography・timing をすべてこれらのトークン経由で参照し、ホストアプリは `:root` でトークンを上書きすることで、クラスを変更せずに外観を変えられる。すべてのトークンの既定値は `@layer nativum.tokens` の `:root` で宣言される。例外は `prefers-reduced-motion: reduce` 時の `--nv-duration-fast` と `--nv-duration-normal` で、`70-motion.css` が `0.01ms` に上書きする（後述）。Nativum はレイヤー外の CSS を持たないため、ホストアプリのレイヤー外 `:root` 宣言は常に Nativum のトークン層より優先される。
 
 Agent 向けの正本は `skills/nativum-ui/references/tokens.md` であり、同じトークン集合を記述する。
 
 ## テーマモデル
 
-色トークンは次の 4 か所で宣言される。テーマに依存しない typography・spacing・radius・sizing・layout・focus・motion のトークンは `:root` の 1 か所だけである。
+色トークンのうち 21 の実値（base color）は次の 4 か所で宣言される。8 つの alias（danger / success / warning の `-strong` と `-strong-hover`、`link` と `link-hover`）は `:root` だけで宣言され、テーマブロックには現れない。テーマに依存しない typography・spacing・radius・sizing・layout・focus のトークンも `:root` の 1 か所だけである（motion の duration 2 トークンは reduced-motion の例外があるため後述）。
 
 | 宣言箇所 | セレクタ | 役割 |
 |---|---|---|
 | 静的ライト | `:root` | `light-dark()` 非対応環境を含む全環境のフォールバック。ライト値を静的宣言する |
 | 自動テーマ | `@supports (color: light-dark(#000, #fff))` 内の `:root` | 色トークンを `light-dark()` に置き換え、`data-theme` が無い場合に OS 設定へ追従する |
-| 強制ダーク | `:root[data-theme="dark"]` | `color-scheme: dark` と静的ダーク値を宣言し、OS 設定より優先する |
-| 強制ライト | `:root[data-theme="light"]` | `color-scheme: light` と静的ライト値を宣言し、OS 設定より優先する |
+| 強制ダーク | `:root[data-theme="dark"]` | `color-scheme: dark` と静的ダーク値を宣言する。色は OS 設定より優先され、影とアイコンは OS ダーク時と同じ値 |
+| 強制ライト | `:root[data-theme="light"]` | `color-scheme: light` と静的ライト値を宣言する。色は OS 設定より優先され、影とアイコンは OS ダーク用 media block の対象外 |
 
-`@media (prefers-color-scheme: dark)` には `:root:not([data-theme="light"])` のブロックがあり、`data-theme` が無い場合の OS ダーク設定に合わせて影と select の矢印アイコンを切り替える。
+`@media (prefers-color-scheme: dark)` には `:root:not([data-theme="light"])` のブロックがあり、OS がダークのとき、`data-theme` が未指定または `dark` の場合に影と select の矢印アイコンをダーク値にする。
 
 ### 影と `--nv-select-icon` を別に宣言する理由
 
@@ -31,9 +31,9 @@ Agent 向けの正本は `skills/nativum-ui/references/tokens.md` であり、�
 
 ### `data-theme` の優先順位
 
-`:root[data-theme="dark"]` と `:root[data-theme="light"]` は `:root` より specificity が高く、`light-dark()` の自動値も上書きする。`data-theme="light"` は `@media (prefers-color-scheme: dark)` のブロックから `:not([data-theme="light"])` で除外され、続く `:root[data-theme="light"]` がライト値を再宣言する。したがって `data-theme` は常に OS 設定より優先される。
+`:root[data-theme="dark"]` と `:root[data-theme="light"]` は `:root` より specificity が高く、`light-dark()` の自動値も上書きする。色については `data-theme` が OS 設定より優先される。影と `--nv-select-icon` については、OS ダーク用の `:root:not([data-theme="light"])` が `:root[data-theme="dark"]` と同じ specificity で同じダーク値を持つため、`data-theme` の有無による観測可能な差はない。`data-theme="light"` は media block から除外され、続く `:root[data-theme="light"]` がライト値を再宣言する。
 
-`--nv-color-link` と `--nv-color-link-hover`、status の `-strong` と `-strong-hover` は base トークンの `var()` alias であり、4 か所のどこでも再宣言されない。base トークンの値が変われば、alias 経由で自動的に追従する。
+`--nv-color-link` と `--nv-color-link-hover`、status の `-strong` と `-strong-hover` は base トークンの `var()` alias である。base トークンの値が変われば、alias 経由で自動的に追従する。
 
 ## トークン一覧
 
@@ -156,6 +156,13 @@ Agent 向けの正本は `skills/nativum-ui/references/tokens.md` であり、�
 | `--nv-color-link` | `var(--nv-color-primary)` | alias | `a` の基本色 |
 | `--nv-color-link-hover` | `var(--nv-color-primary-hover)` | alias | `a:hover` の色 |
 | `--nv-color-selection` | `rgb(29 78 216 / 0.18)` | `rgb(124 159 255 / 0.28)` | `::selection` と `mark` |
+
+### Other
+
+色ではないが、テーマごとに値が切り替わるトークン。
+
+| トークン | ライト | ダーク | 用途・consumer |
+|---|---|---|---|
 | `--nv-select-icon` | stroke が `#62626e` のデータ URI | stroke が `#9c9ca9` のデータ URI | `select:not([multiple]):not([size])` の矢印アイコン |
 
 ## Alias の関係
@@ -209,7 +216,7 @@ Nativum のトークンは `@layer nativum.tokens` にあるため、ホスト�
 }
 ```
 
-この例では `--nv-color-primary` の変更が `--nv-color-link` の alias を通じて link にも、`:focus-visible`、`.nv-primary`、`.nv-badge-primary`、`.nv-notice-info`、`.nv-nav` の現在地にも波及する。特定の component だけを変えたい場合は、base トークンではなく専用のトークン（たとえば `--nv-radius-lg`）を上書きする。
+この例では `--nv-color-primary` の変更が `--nv-color-link` の alias を通じて link にも、`:focus-visible`、`.nv-primary`、`.nv-badge-primary`、`.nv-notice-info`、`.nv-nav` の現在地にも波及する。`--nv-radius-lg` のような scale トークンは card と dialog の両方に効くため、単一の component 専用ではない。select の矢印だけを変えるなら `--nv-select-icon`、narrow container だけを変えるなら `--nv-narrow-width` を上書きする。
 
 テーマごとに異なる値を使いたい場合は、Nativum 自身の 4 か所と同じように `:root` と `:root[data-theme="dark"]` / `:root[data-theme="light"]` の双方で宣言する。片方だけを上書きすると、もう一方のテーマでは Nativum の既定値が残る。
 
