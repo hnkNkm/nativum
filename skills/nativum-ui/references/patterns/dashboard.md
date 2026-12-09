@@ -20,7 +20,7 @@
 
 ```html
 <header class="nv-container">
-  <nav class="nv-nav nv-cluster-between" aria-label="Main">
+  <nav class="nv-nav nv-cluster nv-cluster-between" aria-label="Main">
     <span class="nv-cluster">
       <strong>Acme Admin</strong>
       <a href="/dashboard" aria-current="page">Dashboard</a>
