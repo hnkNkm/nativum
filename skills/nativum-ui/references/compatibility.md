@@ -42,7 +42,7 @@ Nativumのcomponent API / native interactionの土台として扱うprimitive。
 - `text-wrap: balance` / `text-wrap: pretty`
 - `dvh`
 - `appearance: none` によるselectのカスタム表示
-- Container Queries (v0.2.0 の実装では未使用。将来導入時も Enhancement)
+- Container Queries (v0.2.1 の実装では未使用。将来導入時も Enhancement)
 
 利用方針:
 

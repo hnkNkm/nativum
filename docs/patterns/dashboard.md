@@ -4,7 +4,7 @@
 
 管理ダッシュボードのパターン。`nv-container` / `nv-nav` によるページ骨格、`nv-grid` の統計カード、`table`、`nv-pagination`、アカウント popover（`nv-dropdown-trigger` / `nv-dropdown` / `--nv-anchor`）を組み合わせる。
 
-**`examples/dashboard.html` が Nativum v0.2.0 の reference implementation である**。完全な実装はそちらを参照し、本パターンはその構成の解説と要点の抜粋を提供する。
+**`examples/dashboard.html` が Nativum v0.2.1 の reference implementation である**。完全な実装はそちらを参照し、本パターンはその構成の解説と要点の抜粋を提供する。
 
 ## 構成要素
 

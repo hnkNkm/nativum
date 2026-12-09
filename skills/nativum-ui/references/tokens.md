@@ -1,6 +1,6 @@
 # Design Tokens — Agent向け
 
-Nativum 0.2.0 の design token の正本。**このファイルに無い `--nv-*` token は存在しない。** token 名を推測して生成しない。
+Nativum 0.2.1 の design token の正本。**このファイルに無い `--nv-*` token は存在しない。** token 名を推測して生成しない。
 
 token の既定値は `@layer nativum.tokens` の `:root` で宣言される公開 API である。例外は `prefers-reduced-motion: reduce` 時の `--nv-duration-fast` と `--nv-duration-normal` で、motion 層が `0.01ms` に上書きする (後述)。ホストアプリはレイヤー外の `:root` で上書きでき、Nativum はレイヤー外の CSS を持たないため、ホストの通常宣言は常に token 層より優先される。
 
@@ -121,7 +121,7 @@ token の既定値は `@layer nativum.tokens` の `:root` で宣言される公�
 | `--nv-color-primary-active` | `#1e3a8a` | `#628af2` | primary button の active |
 | `--nv-color-on-primary` | `#ffffff` | `#0d0d10` | primary button / badge-primary / nav と pagination の現在地の文字色 |
 | `--nv-color-danger` | `#dc2626` | `#f06a6a` | field error / invalid border / notice-danger |
-| `--nv-color-danger-hover` | `#b91c1c` | `#f08383` | override-only。alias 経由で danger button の hover・active に到達 |
+| `--nv-color-danger-hover` | `#b91c1c` | `#f08383` | alias 以外に直接の consumer は無いが、alias `--nv-color-danger-strong-hover` 経由で danger button の hover・active に到達 |
 | `--nv-color-on-danger` | `#ffffff` | `#2a0a0a` | danger button / badge-danger の文字色 |
 | `--nv-color-success` | `#15803d` | `#3fb950` | notice-success |
 | `--nv-color-success-hover` | `#166534` | `#2ea043` | override-only。override-only alias の base |
@@ -158,16 +158,16 @@ base の status token を上書きすると、alias を通じて danger button�
 
 ## Override-only
 
-次の 11 token は Core が直接消費しない。ホストは上書き・参照してよい。
+次の 10 token は Core のどの CSS ルールからも消費されない。ホストは上書き・参照してよい。
 
 - `--nv-space-12` / `--nv-space-16`
 - `--nv-ease-emphasized`
 - `--nv-control-height-sm` / `--nv-control-height-lg`
 - `--nv-shadow-md`
-- `--nv-color-danger-hover` / `--nv-color-success-hover` / `--nv-color-warning-hover`
+- `--nv-color-success-hover` / `--nv-color-warning-hover`
 - `--nv-color-success-strong-hover` / `--nv-color-warning-strong-hover`
 
-`--nv-color-danger-hover` は直接の consumer を持たないが、`--nv-color-danger-strong-hover` の alias を介して danger button の hover・active に到達する。他の status hover は override-only の alias にしか到達しない。
+`--nv-color-danger-hover` は alias 以外に直接の consumer を持たないが、Core が消費する alias `--nv-color-danger-strong-hover` の base であるため、この一覧には含めない。`--nv-color-success-hover` と `--nv-color-warning-hover` は Core 未消費の override-only alias にしか到達しない。
 
 ## Host override
 

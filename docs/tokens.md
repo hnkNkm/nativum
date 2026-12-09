@@ -139,7 +139,7 @@ Agent 向けの正本は `skills/nativum-ui/references/tokens.md` であり、�
 | `--nv-color-primary-active` | `#1e3a8a` | `#628af2` | `.nv-primary` の active |
 | `--nv-color-on-primary` | `#ffffff` | `#0d0d10` | `.nv-primary` / `.nv-badge-primary` / `.nv-nav` の現在地 / `.nv-pagination` の現在地の文字色 |
 | `--nv-color-danger` | `#dc2626` | `#f06a6a` | `.nv-field-error` / `:user-invalid` と `[aria-invalid="true"]` の境界線 / `.nv-notice-danger` |
-| `--nv-color-danger-hover` | `#b91c1c` | `#f08383` | override-only。直接の consumer は無いが、alias `--nv-color-danger-strong-hover` を介して `.nv-danger` の hover・active に到達する |
+| `--nv-color-danger-hover` | `#b91c1c` | `#f08383` | alias 以外に直接の `var()` consumer は無いが、alias `--nv-color-danger-strong-hover` を介して `.nv-danger` の hover・active に到達する |
 | `--nv-color-on-danger` | `#ffffff` | `#2a0a0a` | `.nv-danger` / `.nv-badge-danger` の文字色 |
 | `--nv-color-success` | `#15803d` | `#3fb950` | `.nv-notice-success` |
 | `--nv-color-success-hover` | `#166534` | `#2ea043` | override-only。alias `--nv-color-success-strong-hover` の base |
@@ -184,7 +184,7 @@ base トークンを上書きすると、alias を参照するすべての consu
 
 ## Override-only トークン
 
-次の 11 トークンは Core が `var()` で直接消費しない予約トークンである（`20-tokens.css` 内の alias 定義を除く）。ホストアプリは自由に上書き・参照してよい。既定値は公開 API の一部であり、削除や改名はしない。
+次の 10 トークンは Core のどの CSS ルールからも消費されない予約トークンである。ホストアプリは自由に上書き・参照してよい。既定値は公開 API の一部であり、削除や改名はしない。
 
 | カテゴリ | トークン | 既定値 | 状態 |
 |---|---|---|---|
@@ -194,13 +194,12 @@ base トークンを上書きすると、alias を参照するすべての consu
 | Sizing | `--nv-control-height-sm` | `1.75rem` | Core 未消費 |
 | Sizing | `--nv-control-height-lg` | `2.75rem` | Core 未消費 |
 | Shadow | `--nv-shadow-md` | ライトとダークの 2 値 | Core 未消費 |
-| Color | `--nv-color-danger-hover` | `#b91c1c` / `#f08383` | 直接の consumer は無い。alias `--nv-color-danger-strong-hover` 経由で `.nv-danger` に到達する |
 | Color | `--nv-color-success-hover` | `#166534` / `#2ea043` | Core 未消費。override-only の alias の base |
 | Color | `--nv-color-warning-hover` | `#92400e` / `#bb8009` | Core 未消費。override-only の alias の base |
 | Color | `--nv-color-success-strong-hover` | `var(--nv-color-success-hover)` | Core 未消費 |
 | Color | `--nv-color-warning-strong-hover` | `var(--nv-color-warning-hover)` | Core 未消費 |
 
-`--nv-color-danger-hover` の「Core では未使用」という印は、`20-tokens.css` の外に直接の `var()` 参照が無いという意味では正確である。ただし同名の alias が Core の `.nv-danger` に消費されるため、ホストがこの base トークンを上書きすると `.nv-danger` の hover・active の見た目は変わる。`--nv-color-success-hover` と `--nv-color-warning-hover` は、どちらも override-only の alias にしか到達しない。
+`--nv-color-danger-hover` は alias 以外に直接の `var()` consumer を持たないが、Core の `.nv-danger` に消費される alias `--nv-color-danger-strong-hover` の base であるため、この一覧には含めない。`--nv-color-success-hover` と `--nv-color-warning-hover` は、どちらも Core 未消費の override-only alias にしか到達しない。
 
 ## ホストでの上書き例
 

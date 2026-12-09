@@ -1,5 +1,5 @@
 /*
- * Nativum Native Web UI System — v0.2.0
+ * Nativum Native Web UI System — v0.2.1
  *
  * Passive, zero-JavaScript. HTML + CSS only.
  * No third-party runtime dependencies.
@@ -9,7 +9,7 @@
  * License: MIT — see LICENSE
  */
 
-/* Nativum 0.2.0 — Cascade Layer order */
+/* Nativum 0.2.1 — Cascade Layer order */
 
 @layer
   nativum.reset,
@@ -21,7 +21,7 @@
   nativum.motion,
   nativum.utilities;
 
-/* Nativum 0.2.0 — Reset */
+/* Nativum 0.2.1 — Reset */
 /* 依存ライブラリは使わない。必要最小限のUA差の平準化のみを行う。 */
 
 @layer nativum.reset {
@@ -63,7 +63,7 @@
   }
 }
 
-/* Nativum 0.2.0 — Design Tokens */
+/* Nativum 0.2.1 — Design Tokens */
 /* 主要デザイン値はすべてCSS Custom Propertiesとして公開する。 */
 /* アプリケーションは :root でトークンを上書きするだけでテーマを変更できる。 */
 /* Core が消費しないトークンは override-only (ホストアプリ用の予約) として公開する。 */
@@ -160,7 +160,8 @@
     --nv-color-on-primary: #ffffff;
 
     --nv-color-danger: #dc2626;
-    /* override-only: Core では未使用。ホストアプリ用の予約トークン */
+    /* alias 以外に直接の var() consumer は無いが、--nv-color-danger-strong-hover の base。
+       Core は .nv-danger の hover・active でその alias を消費する。 */
     --nv-color-danger-hover: #b91c1c;
     --nv-color-on-danger: #ffffff;
 
@@ -298,7 +299,7 @@
   }
 }
 
-/* Nativum 0.2.0 — Base */
+/* Nativum 0.2.1 — Base */
 /* 標準HTML要素の自動スタイル。classを付けなくてもtypographyと基本要素が成立する。 */
 
 @layer nativum.base {
@@ -455,7 +456,7 @@
   }
 }
 
-/* Nativum 0.2.0 — Layout primitives */
+/* Nativum 0.2.1 — Layout primitives */
 /* nv- prefix付きの頻出layout primitiveのみ。utility framework化はしない。 */
 
 @layer nativum.layout {
@@ -517,7 +518,7 @@
   }
 }
 
-/* Nativum 0.2.0 — Forms */
+/* Nativum 0.2.1 — Forms */
 /* ネイティブのform controlをスタイルする。再実装しない。 */
 
 @layer nativum.forms {
@@ -726,7 +727,7 @@
   }
 }
 
-/* Nativum 0.2.0 — Components */
+/* Nativum 0.2.1 — Components */
 /* 独自の視覚的概念のみ nv- prefix を付ける。標準HTML要素は自動的にスタイルする。 */
 
 @layer nativum.components {
@@ -1288,7 +1289,7 @@
 
 }
 
-/* Nativum 0.2.0 — Motion */
+/* Nativum 0.2.1 — Motion */
 /* JavaScript Animation Library は使わない。CSSで宣言できるmotionのみ。 */
 /*
  * cross-document View Transition はCoreでは有効にしない。
