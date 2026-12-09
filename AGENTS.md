@@ -2,7 +2,7 @@
 
 ## Project Overview
 
-Nativum is a **passive, zero-JavaScript UI system**: one stylesheet (`dist/nativum.css`, v0.1.0, MIT) plus HTML conventions. "HTML is the component API; the browser is the UI runtime."
+Nativum is a **passive, zero-JavaScript UI system**: one stylesheet (`dist/nativum.css`, v0.2.0, MIT) plus HTML conventions. "HTML is the component API; the browser is the UI runtime."
 
 - Nativum owns appearance, typography, spacing, layout, native-interaction styling, and CSS motion. Logic, state, routing, and data fetching belong to the host app.
 - Host apps may use JavaScript; **Nativum Core itself never ships any** (`docs/SECURITY.md`).
@@ -97,7 +97,7 @@ Full gate, identical to the steps of `.github/workflows/ci.yml`:
 
 ### CSS (`src/`)
 
-- **File shape:** line 1 is `/* Nativum 0.1.0 — <Name> */` (the release workflow greps every `src/*.css` for `Nativum <version>`), then purpose comments, then a single `@layer nativum.<name> { … }` block (`00-layer.css` is the exception: the order statement). Section markers are `/* --- Name --- */`; `60-components.css` uses `/* ==== … ==== */` banners, and its utilities banner and layer block sit at column 0 after the components block.
+- **File shape:** line 1 is `/* Nativum 0.2.0 — <Name> */` (the release workflow greps every `src/*.css` for `Nativum <version>`), then purpose comments, then a single `@layer nativum.<name> { … }` block (`00-layer.css` is the exception: the order statement). Section markers are `/* --- Name --- */`; `60-components.css` uses `/* ==== … ==== */` banners, and its utilities banner and layer block sit at column 0 after the components block.
 - **Format:** 2-space indent, double quotes, one declaration per line, one selector per line in lists; single-declaration rules may be one-liners (`.nv-notice-info { … }`). Comments are Japanese.
 - **Classes:** `nv-` prefix, flat kebab-case `nv-<block>[-<variant>]`. No BEM, no state classes (`is-open`), no utility framework. Only genuinely new visual concepts get a class; standard elements are styled by element selector and need none (`<button>`, `<table>`, `<details>`, `<dialog>`, `[popover]`, form controls).
 - **Modifiers need their base class:** `nv-cluster-between` / `-end` (`nv-cluster`), `nv-badge-*` (`nv-badge`), `nv-notice-*` (`nv-notice`), `nv-dropdown-end` (`nv-dropdown`). Standalone: `nv-stack-sm`, `nv-stack-lg`, `nv-container-narrow`, `nv-table-striped`, `nv-table-scroll`, `nv-dropdown-trigger`. `nv-primary` / `nv-danger` apply to `<button>` and button-type `<input>` only (`:where(...)` scoped).
