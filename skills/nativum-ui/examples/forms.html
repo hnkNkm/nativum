@@ -3,7 +3,7 @@
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
-  <title>Nativum — Form パターン一式</title>
+  <title>Nativum — Forms</title>
   <!--
     アプリケーションに vendor した nativum.css を参照すること。
     (推奨構成: public/vendor/nativum/nativum.css)
@@ -16,19 +16,21 @@
 <body>
   <main class="nv-container-narrow nv-stack-lg" style="padding-block: 3rem 4rem">
     <section class="nv-stack-sm">
-      <h1>アカウント登録</h1>
+      <h1>Forms</h1>
       <p class="nv-text-muted">
         ネイティブのform controlとネイティブ検証を使用する。
+        送信には通常の <code>&lt;form method="post" action="..."&gt;</code> を使う。
         JavaScriptは一切使用しない。
       </p>
     </section>
 
-    <section class="nv-card">
-      <form action="/signup" method="post">
+    <section>
+      <h2>テキストフィールド</h2>
+      <form action="#" method="post">
         <div class="nv-field">
           <label for="name">氏名</label>
-          <input id="name" name="name" type="text" autocomplete="name" required
-                 aria-describedby="name-hint" placeholder="例: 山田 太郎">
+          <input id="name" name="name" type="text" autocomplete="name" placeholder="例: 山田 太郎" required
+                 aria-describedby="name-hint">
           <span class="nv-field-hint" id="name-hint">公開プロフィールに表示されます。</span>
         </div>
 
@@ -47,6 +49,11 @@
         </div>
 
         <div class="nv-field">
+          <label for="bio">自己紹介</label>
+          <textarea id="bio" name="bio" placeholder="自己紹介を入力…"></textarea>
+        </div>
+
+        <div class="nv-field">
           <label for="plan">プラン</label>
           <select id="plan" name="plan" required>
             <option value="">選択してください</option>
@@ -56,6 +63,19 @@
           </select>
         </div>
 
+        <div class="nv-field">
+          <label for="slider">音量</label>
+          <input id="slider" name="slider" type="range" min="0" max="100" value="40">
+        </div>
+
+        <fieldset>
+          <legend>通知</legend>
+          <div class="nv-stack-sm">
+            <label><input type="checkbox" name="digest" checked> ダイジェストメールを受け取る</label>
+            <label><input type="checkbox" name="weekly"> 週次レポートを受け取る</label>
+          </div>
+        </fieldset>
+
         <fieldset>
           <legend>アカウントの種類</legend>
           <div class="nv-stack-sm">
@@ -64,43 +84,33 @@
           </div>
         </fieldset>
 
-        <div class="nv-field">
-          <label>通知</label>
-          <div class="nv-stack-sm">
-            <label><input type="checkbox" name="digest" checked> ダイジェストメールを受け取る</label>
-            <label><input type="checkbox" name="weekly"> 週次レポートを受け取る</label>
-          </div>
-        </div>
-
         <div class="nv-cluster">
-          <button class="nv-primary" type="submit">登録する</button>
+          <button class="nv-primary" type="submit">送信</button>
           <button type="reset">リセット</button>
         </div>
       </form>
     </section>
 
-    <section class="nv-stack-sm">
+    <section>
       <h2>サーバー側検証エラー</h2>
       <p class="nv-text-muted">
         サーバーが再レンダリングした検証済みエラー。
         <code>aria-invalid</code> と <code>nv-field-error</code> を対で使う。
       </p>
-      <div class="nv-card">
-        <form action="/signup" method="post">
-          <div class="nv-field">
-            <label for="server-email">メールアドレス</label>
-            <input id="server-email" name="email" type="email" value="not-an-email"
-                   aria-invalid="true" aria-describedby="server-email-error" required>
-            <span class="nv-field-error" id="server-email-error">
-              このメールアドレスは既に登録されています。
-            </span>
-          </div>
-          <button class="nv-primary" type="submit">再送信</button>
-        </form>
-      </div>
+      <form action="#" method="post">
+        <div class="nv-field">
+          <label for="server-email">メールアドレス</label>
+          <input id="server-email" name="email" type="email" value="not-an-email"
+                 aria-invalid="true" aria-describedby="server-email-error" required>
+          <span class="nv-field-error" id="server-email-error">
+            このメールアドレスは既に登録されています。
+          </span>
+        </div>
+        <button class="nv-primary" type="submit">再送信</button>
+      </form>
     </section>
 
-    <section class="nv-stack-sm">
+    <section>
       <h2>進捗表示</h2>
       <div class="nv-stack-sm">
         <label for="upload">アップロード進捗</label>
@@ -110,7 +120,22 @@
       </div>
     </section>
 
-    <footer class="nv-stack-sm">
+    <section>
+      <h2>無効状態</h2>
+      <div class="nv-stack-sm">
+        <input type="text" value="読み取り専用" aria-label="読み取り専用の値" disabled>
+        <button disabled>無効なボタン</button>
+        <fieldset disabled>
+          <legend>ロックされたグループ</legend>
+          <div class="nv-field">
+            <label for="locked">APIキー</label>
+            <input id="locked" type="text" placeholder="sk-…">
+          </div>
+        </fieldset>
+      </div>
+    </section>
+
+    <footer class="nv-stack-sm" style="margin-block-start: 3rem">
       <hr>
       <p class="nv-text-muted">Nativum — passive, zero-JavaScript UI system.</p>
     </footer>
