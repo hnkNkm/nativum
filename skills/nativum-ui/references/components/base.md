@@ -26,6 +26,12 @@
   <p>本文の段落。<small>補足は muted 色になる</small></p>
   <p>キー入力は <kbd>Cmd</kbd> + <kbd>S</kbd>、コードは <code>invoice.save()</code>。</p>
   <blockquote>Use the platform. Do not reimplement it.</blockquote>
+  <dl>
+    <dt>Status</dt>
+    <dd>Active</dd>
+    <dt>Owner</dt>
+    <dd>Hanako Tanaka</dd>
+  </dl>
 </main>
 ```
 
@@ -42,6 +48,9 @@ base / reset はクラスを提供しない。以下は要素セレクタによ�
 | `strong` | `--nv-font-weight-semibold` |
 | `ul` / `ol` | 下部マージン + `padding-inline-start: var(--nv-space-6)` |
 | `li` | 下部マージン `--nv-space-1` |
+| `dl` | 下部マージン `--nv-space-4` |
+| `dt` | `--nv-font-weight-medium` |
+| `dd` | `margin-inline-start: var(--nv-space-4)`。連続する `dd + dt` は上マージン `--nv-space-3` |
 | `a` | `--nv-color-link` + 下線 (hoverで `--nv-color-link-hover`) |
 | `code` / `pre` / `kbd` | mono + subtle背景 + 角丸 (`pre code` は装飾解除) |
 | `blockquote` | 開始側ボーダー + muted色 |

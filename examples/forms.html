@@ -66,6 +66,7 @@
         <div class="nv-field">
           <label for="slider">Volume</label>
           <input id="slider" name="slider" type="range" min="0" max="100" value="40">
+          <output id="volume-output" for="slider">40</output>
         </div>
 
         <fieldset>
@@ -112,6 +113,35 @@
         <label for="disk">Disk usage</label>
         <meter id="disk" min="0" max="100" value="80" low="70" high="90" optimum="20">80%</meter>
       </div>
+    </section>
+
+    <section>
+      <h2>File upload</h2>
+      <form action="#" method="post" enctype="multipart/form-data">
+        <div class="nv-field">
+          <label for="avatar">Avatar</label>
+          <input id="avatar" name="avatar" type="file" accept="image/png, image/jpeg">
+        </div>
+        <button class="nv-primary" type="submit">Upload</button>
+      </form>
+    </section>
+
+    <section>
+      <h2>Search &amp; suggestions</h2>
+      <search>
+        <form action="#" method="get">
+          <div class="nv-field">
+            <label for="q">Search</label>
+            <input id="q" name="q" type="search" list="search-suggestions">
+            <datalist id="search-suggestions">
+              <option value="nativum"></option>
+              <option value="dialog"></option>
+              <option value="table"></option>
+            </datalist>
+          </div>
+          <button class="nv-primary" type="submit">Search</button>
+        </form>
+      </search>
     </section>
 
     <section>

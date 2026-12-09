@@ -2,7 +2,7 @@
 
 ## Purpose
 
-管理ダッシュボードのパターン。`nv-container` / `nv-nav` によるページ骨格、`nv-grid` の統計カード、`table`、`nv-pagination`、アカウント popover（`nv-dropdown-trigger` / `nv-dropdown` / `--nv-anchor`）を組み合わせる。
+管理ダッシュボードのパターン。`nv-container` / `nv-nav` / `nv-shell` によるページ骨格、`nv-grid` の統計カード、`table`、`nv-pagination`、アカウント popover（`nv-dropdown-trigger` / `nv-dropdown` / `--nv-anchor`）を組み合わせる。`nv-shell` の詳細は `docs/patterns/app-shell.md` を参照。
 
 **`examples/dashboard.html` が Nativum v0.2.1 の reference implementation である**。完全な実装はそちらを参照し、本パターンはその構成の解説と要点の抜粋を提供する。
 
@@ -10,7 +10,7 @@
 
 | 要素 | 使用する API / クラス |
 |---|---|
-| ページ骨格 | `<header class="nv-container">`（nav）+ `<main class="nv-container nv-stack-lg">` |
+| ページ骨格 | `<header class="nv-container">`（nav）+ `<div class="nv-container nv-shell">` 内のセクションnav + `<main class="nv-stack-lg">` |
 | ヘッダーナビ | `<nav class="nv-nav nv-cluster nv-cluster-between">` + `aria-current="page"` |
 | アカウント popover | `style="--nv-anchor: --nv-anchor-account"` のスコープ内に `nv-dropdown-trigger`（`popovertarget` 付き）+ `nv-dropdown nv-dropdown-end`（`popover` 付き） |
 | 統計カード | `<section class="nv-grid">` + `.nv-card nv-stack-sm`（指標の数字は `<strong>`、変化は `nv-badge-*`、ストレージ等は `<meter>`） |
@@ -102,7 +102,16 @@
     </nav>
   </header>
 
-  <main class="nv-container nv-stack-lg" style="padding-block: 1rem 4rem">
+  <div class="nv-container nv-shell" style="padding-block: 1rem 4rem">
+    <nav aria-label="Dashboard sections">
+      <div class="nv-stack-sm">
+        <a href="#metrics">Metrics</a>
+        <a href="#team">Team</a>
+        <a href="#workspace">Workspace settings</a>
+      </div>
+    </nav>
+
+    <main id="main" class="nv-stack-lg">
     <section class="nv-cluster nv-cluster-between">
       <div class="nv-stack-sm">
         <h1 style="margin-block-end: 0">Dashboard</h1>
@@ -117,7 +126,7 @@
     </section>
 
     <!-- 統計カード -->
-    <section class="nv-grid" aria-label="Metrics">
+    <section id="metrics" class="nv-grid" aria-label="Metrics">
       <article class="nv-card nv-stack-sm">
         <span class="nv-text-muted" style="font-size: var(--nv-font-size-sm)">Projects</span>
         <strong style="font-size: var(--nv-font-size-3xl)">24</strong>
@@ -136,13 +145,14 @@
     </section>
 
     <!-- チームテーブル -->
-    <section class="nv-card">
+    <section id="team" class="nv-card">
       <div class="nv-cluster-between nv-cluster">
         <h2 style="font-size: var(--nv-font-size-xl)">Team</h2>
         <span class="nv-badge">4 members</span>
       </div>
       <div class="nv-table-scroll">
         <table>
+          <caption>Team members</caption>
           <thead>
             <tr>
               <th scope="col">Member</th>
@@ -171,6 +181,21 @@
       </div>
     </section>
 
+    <!-- 設定アコーディオン -->
+    <section id="workspace" class="nv-stack-sm">
+      <h2 style="font-size: var(--nv-font-size-xl)">Workspace settings</h2>
+      <div class="nv-accordion">
+        <details open>
+          <summary>Billing</summary>
+          <p>現在のプランは <strong>Pro</strong> です。</p>
+        </details>
+        <details>
+          <summary>Security</summary>
+          <p>二段階認証が有効です。</p>
+        </details>
+      </div>
+    </section>
+
     <!-- ページネーション -->
     <nav aria-label="Project history">
       <ul class="nv-pagination">
@@ -181,7 +206,8 @@
         <li><a href="/projects?page=3">Next</a></li>
       </ul>
     </nav>
-  </main>
+    </main>
+  </div>
 
   <!-- 設定ダイアログ -->
   <dialog id="settings">
@@ -213,6 +239,7 @@
 - **popover 非対応環境**: `[popover]` 要素はドキュメントフロー内の通常コンテンツとして表示される。アカウントメニューがフロー内に見えても意味が通るよう、リンクリストとして設計する
 - `commandfor` 未対応環境: `<dialog>` を `open` 属性付きでサーバーレンダリングする（`docs/components/dialog.md`）
 - `nv-grid` は `minmax` + `auto-fit` により、横幅が狭い環境では自動的に1列に折りたたまれる
+- `nv-shell` は横幅が狭い環境で1列になり、sidebarがmainの上に積まれる。DOM順・tab順は変えない
 
 ## アンチパターン
 

@@ -139,6 +139,25 @@
     margin-block-end: 0;
   }
 
+  /* 縦スクロールするtable wrapper。nv-table-scroll と併用する */
+  .nv-table-scroll.nv-table-sticky {
+    max-height: 70vh;
+    overflow-y: auto;
+    scroll-padding-block-start: calc(var(--nv-space-8) + var(--nv-space-4));
+  }
+
+  .nv-table-sticky table {
+    border-collapse: separate;
+    border-spacing: 0;
+  }
+
+  .nv-table-sticky thead th {
+    position: sticky;
+    inset-block-start: 0;
+    z-index: 1;
+    background-color: var(--nv-color-surface);
+  }
+
   /* ============================================================
      Card
      ============================================================ */
@@ -533,6 +552,12 @@
       border-color: CanvasText;
       color: CanvasText;
       background-color: Canvas;
+    }
+
+    .nv-nav > a[aria-current="page"],
+    .nv-breadcrumb li[aria-current="page"],
+    .nv-pagination span[aria-current="page"] {
+      text-decoration: underline;
     }
   }
 }

@@ -1,0 +1,66 @@
+/* Nativum 0.2.1 — Print */
+/* 印刷時はライト配色に固定し、反復するUI chromeを隠す。 */
+
+@layer nativum.print {
+  @media print {
+    :root,
+    :root[data-theme="dark"],
+    :root[data-theme="light"] {
+      color-scheme: light;
+      --nv-color-bg: #ffffff;
+      --nv-color-surface: #ffffff;
+      --nv-color-subtle: #f2f2f3;
+      --nv-color-text: #000000;
+      --nv-color-text-muted: #333333;
+      --nv-color-border: #999999;
+      --nv-color-border-strong: #666666;
+      --nv-color-link: #000000;
+      --nv-color-link-hover: #000000;
+    }
+
+    .nv-nav,
+    .nv-toolbar,
+    .nv-pagination {
+      display: none;
+    }
+
+    /* 背景印刷オフでもsolid variantの白文字が消えないようにする */
+    .nv-primary,
+    .nv-danger,
+    .nv-badge-primary,
+    .nv-badge-success,
+    .nv-badge-warning,
+    .nv-badge-danger {
+      color: #000000;
+      background-color: #ffffff;
+      border-color: #000000;
+    }
+
+    figure,
+    .nv-notice,
+    tr,
+    details {
+      break-inside: avoid;
+    }
+
+    h1,
+    h2,
+    h3 {
+      break-after: avoid;
+    }
+
+    .nv-table-scroll,
+    .nv-table-sticky {
+      overflow: visible;
+      max-height: none;
+    }
+
+    .nv-table-sticky thead th {
+      position: static;
+    }
+
+    a {
+      text-decoration: underline;
+    }
+  }
+}

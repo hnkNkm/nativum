@@ -34,13 +34,14 @@ flowchart LR
 | `10-reset.css` | `nativum.reset` | Minimal UA normalisation |
 | `20-tokens.css` | `nativum.tokens` | Every `--nv-*` token, light/dark, `data-theme` |
 | `30-base.css` | `nativum.base` | Classless element styling, global `:focus-visible`, `::selection` |
-| `40-layout.css` | `nativum.layout` | `.nv-stack`, `-sm`, `-lg`; `.nv-cluster`, `-between`, `-end`; `.nv-grid`; `.nv-container`, `-narrow` |
-| `50-forms.css` | `nativum.forms` | Native form controls, fieldset, validation states; `.nv-field`, `.nv-field-hint`, `.nv-field-error` |
-| `60-components.css` | `nativum.components`, then `nativum.utilities` | `nv-primary` / `nv-danger` on buttons, `.nv-table-striped`, `.nv-table-scroll`, `.nv-card`, `.nv-badge` (+ `-primary/-success/-warning/-danger`), `.nv-notice` (+ `-info/-success/-warning/-danger`), `.nv-nav`, `.nv-breadcrumb`, `.nv-pagination`, `.nv-toolbar`, `.nv-accordion`, dialog, popover, `.nv-dropdown`, `-trigger`, `-end`; then a trailing `@layer nativum.utilities` block with the only two utilities, `.nv-visually-hidden` and `.nv-text-muted` |
+| `40-layout.css` | `nativum.layout` | `.nv-stack`, `-sm`, `-lg`; `.nv-cluster`, `-between`, `-end`; `.nv-grid`; `.nv-container`, `-narrow`; `.nv-shell` |
+| `50-forms.css` | `nativum.forms` | Native form controls (file / search / output / datalist included), fieldset, validation states; `.nv-field`, `.nv-field-hint`, `.nv-field-error`; `::file-selector-button`; forced-colors select fallback |
+| `60-components.css` | `nativum.components`, then `nativum.utilities` | `nv-primary` / `nv-danger` on buttons, `.nv-table-striped`, `.nv-table-scroll`, `.nv-table-sticky`, `.nv-card`, `.nv-badge` (+ `-primary/-success/-warning/-danger`), `.nv-notice` (+ `-info/-success/-warning/-danger`), `.nv-nav`, `.nv-breadcrumb`, `.nv-pagination`, `.nv-toolbar`, `.nv-accordion`, dialog, popover, `.nv-dropdown`, `-trigger`, `-end`; then a trailing `@layer nativum.utilities` block with the only two utilities, `.nv-visually-hidden` and `.nv-text-muted` |
 | `70-motion.css` | `nativum.motion` | Transitions, dialog/popover enter and exit, reduced motion |
+| `90-print.css` | `nativum.print` | `@media print` のライト配色、chrome非表示、solid variantの印刷配色、改ページ、table overflow / sticky reset |
 
-- Cross-layer precedence comes from `00-layer.css`, not file order; later layers win: `utilities > motion > components > forms > layout > base > tokens > reset`. Source order only matters inside one layer.
-- `nativum.motion` outranks `nativum.components` (e.g. `dialog { opacity: 0 }` in `70-motion.css` wins).
+- Cross-layer precedence comes from `00-layer.css`, not file order; later layers win: `print > utilities > motion > components > forms > layout > base > tokens > reset`. Source order only matters inside one layer.
+- `nativum.motion` outranks `nativum.components` (e.g. `dialog { opacity: 0 }` in `70-motion.css` wins). `nativum.print` is last so print overrides can avoid `!important`.
 
 **Interaction model.** State lives in the platform, never in classes or scripts.
 
@@ -59,11 +60,11 @@ flowchart LR
 
 | Path | Purpose |
 |---|---|
-| `src/` | 8 numbered CSS sources; the only place styling changes |
+| `src/` | 9 numbered CSS sources; the only place styling changes |
 | `dist/` | Committed build output (`nativum.css`, `SHA256SUMS`). Never hand-edit |
 | `examples/` | 8 pages (`index`, `forms`, `dialog`, `popover`, `dashboard`, `login`, `settings`, `settings-dark`) linking `../dist/nativum.css`; reference implementations for `docs/patterns/` |
-| `docs/` | Human docs: `SECURITY.md`, `browser-policy.md`, `components/*.md` (14), `patterns/*.md` (4: dashboard, login-form, server-actions, settings-page) |
-| `skills/nativum-ui/` | Agent Skill: `SKILL.md`, `references/` (`principles`, `security`, `compatibility`, `anti-patterns`, `components/*.md` (14), `patterns/*.md` (4)), `examples/*.html` (6: dashboard, dialog, forms, login, popover, settings; own copies, not byte-identical to `examples/`) |
+| `docs/` | Human docs: `SECURITY.md`, `browser-policy.md`, `components/*.md` (14), `patterns/*.md` (7: dashboard, login-form, server-actions, settings-page, print, app-shell, crud) |
+| `skills/nativum-ui/` | Agent Skill: `SKILL.md`, `references/` (`principles`, `security`, `compatibility`, `anti-patterns`, `components/*.md` (14), `patterns/*.md` (7)), `examples/*.html` (6: dashboard, dialog, forms, login, popover, settings; own copies, not byte-identical to `examples/`) |
 | `tools/` | Four POSIX `sh` scripts: the whole toolchain |
 | `.release/version` | Single version source (read by `build.sh`, `flake.nix`, `release.yml`) |
 | `.github/` | `workflows/{ci,release}.yml`, `release-notes/v<version>.md` |
@@ -135,7 +136,7 @@ Full gate, identical to the steps of `.github/workflows/ci.yml`:
 
 - **Class, token, or markup:** edit `src/` → `./tools/build.sh` → stage `dist/` → update `docs/components/<c>.md` and `skills/nativum-ui/references/components/<c>.md` → update `examples/` and skill examples → run the gate.
 - **New `src/NN-name.css`:** add it to `FILES` in `tools/build.sh`, give it the version banner, and wrap its rules in a declared layer (new layers go in `00-layer.css`, in the intended precedence position).
-- **Version bump:** `.release/version`, line 1 of all 8 `src/*.css`, the version block in `skills/nativum-ui/SKILL.md` (three strings, exact spacing), a new `.github/release-notes/v<version>.md` starting with `## Nativum v<version>`, then rebuild `dist/`. Pushing a `.release/version` change to `main` tags and publishes a GitHub Release; never bump incidentally.
+- **Version bump:** `.release/version`, line 1 of all 9 `src/*.css`, the version block in `skills/nativum-ui/SKILL.md` (three strings, exact spacing), a new `.github/release-notes/v<version>.md` starting with `## Nativum v<version>`, then rebuild `dist/`. Pushing a `.release/version` change to `main` tags and publishes a GitHub Release; never bump incidentally.
 
 ### Git
 
@@ -148,6 +149,7 @@ Mostly Conventional Commits with a scope (`fix(css): …`, `docs(dialog): …`, 
 | `src/00-layer.css` | Layer order: the cascade contract |
 | `src/20-tokens.css` | Every `--nv-*` token and the theming rules |
 | `src/60-components.css` | All components plus the trailing `nativum.utilities` block |
+| `src/90-print.css` | `nativum.print` layer: print-only light theme, chrome hiding, solid variant print colors, break and table overflow resets |
 | `tools/build.sh` | `FILES` order, dist banner, `SHA256SUMS`; honours `NATIVUM_DIST` |
 | `tools/verify.sh` | Executable form of the Security Contract, dist drift, `:where()` list identity |
 | `tools/check-skill-examples.sh` | Skill ↔ `src/` class/token sync |

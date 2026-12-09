@@ -19,7 +19,8 @@
   nativum.forms,
   nativum.components,
   nativum.motion,
-  nativum.utilities;
+  nativum.utilities,
+  nativum.print;
 
 /* Nativum 0.2.1 — Reset */
 /* 依存ライブラリは使わない。必要最小限のUA差の平準化のみを行う。 */
@@ -297,6 +298,15 @@
     --nv-shadow-lg: 0 4px 12px rgb(15 15 20 / 0.1), 0 16px 48px rgb(15 15 20 / 0.12);
     --nv-select-icon: url("data:image/svg+xml;charset=utf-8,%3Csvg%20xmlns='http://www.w3.org/2000/svg'%20width='16'%20height='16'%20viewBox='0%200%2016%2016'%20fill='none'%3E%3Cpath%20d='M4%206l4%204%204-4'%20stroke='%2362626e'%20stroke-width='1.5'%20stroke-linecap='round'%20stroke-linejoin='round'/%3E%3C/svg%3E");
   }
+
+  /* UI境界を3:1以上にする。data-theme の specificity より後に置くため3セレクタを併記する */
+  @media (prefers-contrast: more) {
+    :root,
+    :root[data-theme="dark"],
+    :root[data-theme="light"] {
+      --nv-color-border-strong: #6b6b78;
+    }
+  }
 }
 
 /* Nativum 0.2.1 — Base */
@@ -353,6 +363,22 @@
 
   li {
     margin-block-end: var(--nv-space-1);
+  }
+
+  dl {
+    margin-block: 0 var(--nv-space-4);
+  }
+
+  dt {
+    font-weight: var(--nv-font-weight-medium);
+  }
+
+  dd {
+    margin-inline-start: var(--nv-space-4);
+  }
+
+  dd + dt {
+    margin-block-start: var(--nv-space-3);
   }
 
   /* --- Links --- */
@@ -516,6 +542,35 @@
     margin-inline: auto;
     padding-inline: var(--nv-space-4);
   }
+
+  /* --- Shell: sidebar + main。narrowでは1列に積む --- */
+  .nv-shell {
+    display: grid;
+    grid-template-columns: minmax(12rem, 16rem) minmax(0, 1fr);
+    gap: var(--nv-space-6);
+    align-items: start;
+  }
+
+  .nv-shell > nav,
+  .nv-shell > aside {
+    grid-column: 1;
+  }
+
+  .nv-shell > main {
+    grid-column: 2;
+    min-width: 0;
+  }
+
+  @media (max-width: 48rem) {
+    .nv-shell {
+      grid-template-columns: 1fr;
+      gap: var(--nv-space-4);
+    }
+
+    .nv-shell > main {
+      grid-column: 1;
+    }
+  }
 }
 
 /* Nativum 0.2.1 — Forms */
@@ -553,6 +608,7 @@
     input[type="month"],
     input[type="week"],
     input[type="time"],
+    input[type="file"],
     textarea,
     select
   ) {
@@ -580,6 +636,7 @@
     input[type="month"],
     input[type="week"],
     input[type="time"],
+    input[type="file"],
     textarea,
     select
   ):hover:not(:disabled) {
@@ -613,6 +670,37 @@
     }
   }
 
+  /* --- File input --- */
+  /* ネイティブのfile controlを隠さず、内側のボタンだけをbuttonに合わせる */
+  input[type="file"] {
+    color: var(--nv-color-text-muted);
+  }
+
+  input[type="file"]::file-selector-button {
+    margin-inline-end: var(--nv-space-2);
+    padding: var(--nv-space-1) var(--nv-space-3);
+    font: inherit;
+    font-size: var(--nv-font-size-sm);
+    font-weight: var(--nv-font-weight-medium);
+    color: var(--nv-color-text);
+    background-color: var(--nv-color-surface);
+    border: var(--nv-border-width) solid var(--nv-color-border-strong);
+    border-radius: var(--nv-radius-md);
+    cursor: pointer;
+  }
+
+  input[type="file"]::file-selector-button:hover {
+    background-color: var(--nv-color-subtle);
+  }
+
+  @media (forced-colors: active) {
+    select:not([multiple]):not([size]) {
+      appearance: auto;
+      background-image: none;
+      padding-inline-end: var(--nv-space-3);
+    }
+  }
+
   /* --- Checkbox / Radio --- */
   input[type="checkbox"],
   input[type="radio"] {
@@ -637,7 +725,6 @@
   }
 
   meter {
-    accent-color: var(--nv-color-primary);
     width: 100%;
     height: 1rem;
     vertical-align: text-bottom;
@@ -866,6 +953,25 @@
 
   .nv-table-scroll table {
     margin-block-end: 0;
+  }
+
+  /* 縦スクロールするtable wrapper。nv-table-scroll と併用する */
+  .nv-table-scroll.nv-table-sticky {
+    max-height: 70vh;
+    overflow-y: auto;
+    scroll-padding-block-start: calc(var(--nv-space-8) + var(--nv-space-4));
+  }
+
+  .nv-table-sticky table {
+    border-collapse: separate;
+    border-spacing: 0;
+  }
+
+  .nv-table-sticky thead th {
+    position: sticky;
+    inset-block-start: 0;
+    z-index: 1;
+    background-color: var(--nv-color-surface);
   }
 
   /* ============================================================
@@ -1263,6 +1369,12 @@
       color: CanvasText;
       background-color: Canvas;
     }
+
+    .nv-nav > a[aria-current="page"],
+    .nv-breadcrumb li[aria-current="page"],
+    .nv-pagination span[aria-current="page"] {
+      text-decoration: underline;
+    }
   }
 }
 
@@ -1393,6 +1505,73 @@
     :root {
       --nv-duration-fast: 0.01ms;
       --nv-duration-normal: 0.01ms;
+    }
+  }
+}
+
+/* Nativum 0.2.1 — Print */
+/* 印刷時はライト配色に固定し、反復するUI chromeを隠す。 */
+
+@layer nativum.print {
+  @media print {
+    :root,
+    :root[data-theme="dark"],
+    :root[data-theme="light"] {
+      color-scheme: light;
+      --nv-color-bg: #ffffff;
+      --nv-color-surface: #ffffff;
+      --nv-color-subtle: #f2f2f3;
+      --nv-color-text: #000000;
+      --nv-color-text-muted: #333333;
+      --nv-color-border: #999999;
+      --nv-color-border-strong: #666666;
+      --nv-color-link: #000000;
+      --nv-color-link-hover: #000000;
+    }
+
+    .nv-nav,
+    .nv-toolbar,
+    .nv-pagination {
+      display: none;
+    }
+
+    /* 背景印刷オフでもsolid variantの白文字が消えないようにする */
+    .nv-primary,
+    .nv-danger,
+    .nv-badge-primary,
+    .nv-badge-success,
+    .nv-badge-warning,
+    .nv-badge-danger {
+      color: #000000;
+      background-color: #ffffff;
+      border-color: #000000;
+    }
+
+    figure,
+    .nv-notice,
+    tr,
+    details {
+      break-inside: avoid;
+    }
+
+    h1,
+    h2,
+    h3 {
+      break-after: avoid;
+    }
+
+    .nv-table-scroll,
+    .nv-table-sticky {
+      overflow: visible;
+      max-height: none;
+    }
+
+    .nv-table-sticky thead th {
+      position: static;
+    }
+
+    a {
+      text-decoration: underline;
     }
   }
 }

@@ -20,9 +20,10 @@ Nativumのcomponent API / native interactionの土台として扱うprimitive。
 - Popover API (`[popover]` / `popovertarget` / `popovertargetaction` / `:popover-open`)
 - `<table>` / `<caption>` / `<th scope>`
 - `<nav>` / `<ol>` / `<ul>` / `<a>` / `aria-current="page"`
+- `<output>` (implicit `role="status"`) / `<datalist>` + `list`
 - `color-scheme`
 - `:focus-visible`
-- CSS Grid / Flexbox、CSS Custom Properties、Cascade Layers
+- CSS Grid / Flexbox (`nv-shell` を含む)、CSS Custom Properties、Cascade Layers
 
 **ブラウザbaseline:** Core CSS は2022年以降の evergreen browser を baseline とする。Core のうち `:user-invalid` (Chrome 119 / Safari 16.5) と `<details name>` の排他アコーディオン (Chrome 120 / Safari 17.2) は baseline より後に実装されたが、各component reference のフォールバック (赤ボーダーなしでも検証は機能する / 各 `<details>` は独立 disclosure として開閉できる) により劣化なく動作するため Core のまま扱う。`command` / `commandfor` (Invoker Commands) は Baseline Newly Available (2025-12-12、Chrome 135 / Firefox 144 / Safari 26.2) であり、Core CSS baseline より新しいため Enhancement とする。それ以外の Core CSS primitive は2022年以降の全モダンブラウザで利用可能。
 
@@ -37,11 +38,16 @@ Nativumのcomponent API / native interactionの土台として扱うprimitive。
 - CSS Transitions — hover / chevron などの外観改善。`prefers-reduced-motion: no-preference` 時のみ有効
 - `@starting-style` — Dialog / Popover の enter アニメーション。未対応では即時表示 (表示と操作は維持される)
 - `allow-discrete` transition (`display` / `overlay`) — トップレイヤー要素の enter / exit。未対応プロパティを除いて縮退する
-- `accent-color`
+- `accent-color` — checkbox / radio / range / progress。`meter` は対象外
 - `light-dark()` (カラートークン。`@supports (color: light-dark(#000, #fff))` ガード内で使用し、ガード外に静的なライト値フォールバックを宣言。未対応環境ではライト配色へフォールバック。ただしサーバーが `<html data-theme="dark">` を強制した場合は `:root[data-theme="dark"]` の静的ダーク値が `light-dark()` の有無に関わらず適用される)
 - `text-wrap: balance` / `text-wrap: pretty`
 - `dvh`
 - `appearance: none` によるselectのカスタム表示
+- `::file-selector-button` — file inputの内側ボタン。未対応ではネイティブ表示
+- `position: sticky` — table header。未対応では通常スクロール
+- `forced-colors` — selectのネイティブ矢印復帰、button / card / dialog / `[aria-current="page"]` の下線
+- `prefers-contrast: more` — `--nv-color-border-strong: #6b6b78`
+- `<search>` — 2023 baseline。未対応では `<form role="search">`
 - Container Queries (v0.2.1 の実装では未使用。将来導入時も Enhancement)
 
 利用方針:
@@ -72,13 +78,13 @@ Nativumのcomponent API / native interactionの土台として扱うprimitive。
 | コンポーネント | Core | Enhancement | Fallback |
 |---|---|---|---|
 | Button | `<button>` + `:focus-visible` | transition | UA既定ボタン |
-| Forms | ネイティブ form control + `:user-invalid` / `[aria-invalid="true"]` | `accent-color` 等 | サーバー側再検証、UA既定表示 |
+| Forms | ネイティブ form control + `:user-invalid` / `[aria-invalid="true"]` | `accent-color` / `::file-selector-button` 等 | サーバー側再検証、UA既定表示 |
 | Details / Accordion | `<details>` / `<summary>` / `open` / `name` | chevron transition | `details[name]` 非対応の古い環境でも独立disclosureとして操作可能 |
 | Dialog | `<dialog>` / `<dialog open>` | `command` / `commandfor`、`@starting-style` / `allow-discrete` による enter/exit transition、`::backdrop` フェード | `<dialog open>` + ページ内フォーム (`examples/dialog.html` フォールバック節) |
 | Popover | Popover API | `:popover-open` transition | フロー内コンテンツとして表示 |
 | Dropdown | Popover API + 通常リンク/ボタン | CSS Anchor Positioning | popoverのデフォルト配置 |
 | Navigation | `nav` / `a` / `ol` / `ul`、`aria-current="page"` | hover の背景変化 transition | 通常のリンクリスト |
-| Table | `table` / `thead` / `th` / `td` | `nv-table-striped` / row hover | 通常のテーブル |
+| Table | `table` / `thead` / `th` / `td` | `nv-table-striped` / row hover / `nv-table-sticky` | 通常のテーブル。sticky header非対応時は通常スクロール |
 
 ## Popover accessibility note
 

@@ -33,6 +33,7 @@
     input[type="month"],
     input[type="week"],
     input[type="time"],
+    input[type="file"],
     textarea,
     select
   ) {
@@ -60,6 +61,7 @@
     input[type="month"],
     input[type="week"],
     input[type="time"],
+    input[type="file"],
     textarea,
     select
   ):hover:not(:disabled) {
@@ -93,6 +95,37 @@
     }
   }
 
+  /* --- File input --- */
+  /* ネイティブのfile controlを隠さず、内側のボタンだけをbuttonに合わせる */
+  input[type="file"] {
+    color: var(--nv-color-text-muted);
+  }
+
+  input[type="file"]::file-selector-button {
+    margin-inline-end: var(--nv-space-2);
+    padding: var(--nv-space-1) var(--nv-space-3);
+    font: inherit;
+    font-size: var(--nv-font-size-sm);
+    font-weight: var(--nv-font-weight-medium);
+    color: var(--nv-color-text);
+    background-color: var(--nv-color-surface);
+    border: var(--nv-border-width) solid var(--nv-color-border-strong);
+    border-radius: var(--nv-radius-md);
+    cursor: pointer;
+  }
+
+  input[type="file"]::file-selector-button:hover {
+    background-color: var(--nv-color-subtle);
+  }
+
+  @media (forced-colors: active) {
+    select:not([multiple]):not([size]) {
+      appearance: auto;
+      background-image: none;
+      padding-inline-end: var(--nv-space-3);
+    }
+  }
+
   /* --- Checkbox / Radio --- */
   input[type="checkbox"],
   input[type="radio"] {
@@ -117,7 +150,6 @@
   }
 
   meter {
-    accent-color: var(--nv-color-primary);
     width: 100%;
     height: 1rem;
     vertical-align: text-bottom;
