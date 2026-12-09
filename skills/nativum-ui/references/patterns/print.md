@@ -105,6 +105,7 @@
 - `.nv-table-scroll` / `.nv-table-sticky` は `overflow: visible` と `max-height: none` にし、sticky headerを通常配置に戻す
 - 見出し・カード・表の行・notice・detailsの分割を避ける
 - リンクは下線を維持する。URLの自動展開はしない
+- `nv-container` は印刷ページの幅に合わせてレイアウトされるが、任意の内容が紙面に収まる保証はない
 - `.nv-table-scroll` の `overflow: visible` はスクロールを外すだけで、ページ幅を超えるtableを縮小しない。列数の多いtableは印刷で切れ得る
 - `.nv-shell` は印刷時に1列のblockになり、直接の子の `nav` は隠れる。`aside` は内容を保持する
 - `select` はカスタム矢印を外してネイティブUIに戻す

@@ -141,7 +141,7 @@ token の既定値は `@layer nativum.tokens` の `:root` で宣言される公�
 
 ### prefers-contrast
 
-`@media (prefers-contrast: more)` では、form control / button などの強い境界線に使う `--nv-color-border-strong` を `#6b6b78` に上書きする。`--nv-color-border` やすべてのUI境界を変更するものではない。既定値は `#c9c9d2` のままであり、この上書きはユーザー設定時のみ適用される。selector は `:root` / `:root[data-theme="dark"]` / `:root[data-theme="light"]` を併記し、`data-theme` の specificity より後に置く。token の追加・削除はない (全72 tokenのまま)。
+`@media (prefers-contrast: more)` では、form control / button などの強い境界線に使う `--nv-color-border-strong` を `#6b6b78` に上書きする。`--nv-color-border` やすべてのUI境界を変更するものではない。通常時の既定値は light が `#c9c9d2`、dark が `#3b3b45` であり、上書きは `:root` / `:root[data-theme="dark"]` / `:root[data-theme="light"]` の3セレクタで `#6b6b78` を適用する。この上書きはユーザー設定時のみ有効で、`data-theme` の specificity より後に置く。token の追加・削除はない (全72 tokenのまま)。
 
 ### Other
 
