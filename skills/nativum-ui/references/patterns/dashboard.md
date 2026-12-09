@@ -2,7 +2,7 @@
 
 ## シナリオ
 
-管理ダッシュボード (ナビ + メトリクスカード + フォーム + テーブル + アコーディオン + ページネーション + アカウントdropdown + 設定dialog) をHTML + nativum.cssだけで実装する。Nativumのreference implementationでもある。
+管理ダッシュボード (ナビ + sidebar + メトリクスカード + フォーム + テーブル + アコーディオン + ページネーション + アカウントdropdown + 設定dialog) をHTML + nativum.cssだけで実装する。Nativumのreference implementationでもある。
 
 ## 必要component
 
@@ -13,12 +13,14 @@
 - `details` — `nv-accordion`
 - `button` — `nv-primary` / `nv-danger`
 - `forms` — `nv-field`
-- レイアウト: `nv-container` / `nv-grid` / `nv-stack-sm` / `nv-stack-lg` / `nv-cluster` / `nv-cluster-between`
+- レイアウト: `nv-container` / `nv-shell` / `nv-grid` / `nv-stack-sm` / `nv-stack-lg` / `nv-cluster` / `nv-cluster-between`
 - 内容: `nv-card` / `nv-badge` (各色variant) / `nv-text-muted` / `nv-notice` / `meter` / `hr`
 
 ## 構造の要点
 
 ```html
+<a href="#main">本文へスキップ</a>
+
 <header class="nv-container">
   <nav class="nv-nav nv-cluster nv-cluster-between" aria-label="Main">
     <span class="nv-cluster">
@@ -43,8 +45,17 @@
   </nav>
 </header>
 
-<main class="nv-container nv-stack-lg">
-  <section class="nv-grid">
+<div class="nv-container nv-shell">
+  <nav aria-label="Dashboard sections">
+    <div class="nv-stack-sm">
+      <a href="#metrics">Metrics</a>
+      <a href="#team">Team</a>
+      <a href="#workspace">Workspace settings</a>
+    </div>
+  </nav>
+
+  <main id="main" class="nv-stack-lg">
+  <section id="metrics" class="nv-grid">
     <article class="nv-card nv-stack-sm">
       <span class="nv-text-muted">Projects</span>
       <strong>24</strong>
@@ -52,7 +63,7 @@
     </article>
   </section>
 
-  <section class="nv-grid">
+  <section id="team" class="nv-grid">
     <article class="nv-card">
       <h2>Team</h2>
       <div class="nv-table-scroll">
@@ -63,7 +74,7 @@
     </article>
   </section>
 
-  <div class="nv-accordion">
+  <div id="workspace" class="nv-accordion">
     <details open><summary>Billing</summary><p>...</p></details>
     <details><summary>Security</summary><p>...</p></details>
   </div>
@@ -73,7 +84,8 @@
       <!-- 現在ページは <span aria-current="page"> -->
     </ul>
   </nav>
-</main>
+  </main>
+</div>
 
 <dialog id="settings">
   <header><h2>Settings</h2></header>
@@ -89,6 +101,7 @@
 
 要点:
 
+- `nv-shell` の直接の子として sidebar の `nav` と `main` を置く。narrowでは1列に積まれ、`main` は `id="main"` で skip link の移動先になる
 - `nv-grid` は列数を指定せず、`--nv-grid-min` (デフォルト `16rem`) で自動調整
 - アカウントdropdownは通常のリンク / ボタンをpopoverに表示するパターンでありARIA menu widgetではない。`aria-haspopup="true"` / `role="menu"` は付けない
 - `popovertarget` のネイティブinvoker relationshipがexpanded stateを支援技術へ公開する。独自 `aria-expanded` stateを手動同期しない

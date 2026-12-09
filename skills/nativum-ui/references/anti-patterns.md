@@ -52,6 +52,8 @@ Reason: 候補のフィルタリングとキーボード操作にJSが必要
 Do not: JSなしでは成立しない。必要ならサーバー側の解決策 (通常フォーム・navigation) を検討する
 ```
 
+補足: native `<datalist>` + `list` は、静的な候補をブラウザに提示するHTML primitiveとして使用できる。popupのstylingやARIA comboboxの再実装は行わない。必須選択には `<select>` を使う。
+
 ### Virtualized List
 
 ```

@@ -58,4 +58,33 @@
     margin-inline: auto;
     padding-inline: var(--nv-space-4);
   }
+
+  /* --- Shell: sidebar + main。narrowでは1列に積む --- */
+  .nv-shell {
+    display: grid;
+    grid-template-columns: minmax(12rem, 16rem) minmax(0, 1fr);
+    gap: var(--nv-space-6);
+    align-items: start;
+  }
+
+  .nv-shell > nav,
+  .nv-shell > aside {
+    grid-column: 1;
+  }
+
+  .nv-shell > main {
+    grid-column: 2;
+    min-width: 0;
+  }
+
+  @media (max-width: 48rem) {
+    .nv-shell {
+      grid-template-columns: 1fr;
+      gap: var(--nv-space-4);
+    }
+
+    .nv-shell > main {
+      grid-column: 1;
+    }
+  }
 }

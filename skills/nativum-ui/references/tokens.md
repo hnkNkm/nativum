@@ -139,6 +139,10 @@ token の既定値は `@layer nativum.tokens` の `:root` で宣言される公�
 | `--nv-color-link-hover` | `var(--nv-color-primary-hover)` | alias | link hover |
 | `--nv-color-selection` | `rgb(29 78 216 / 0.18)` | `rgb(124 159 255 / 0.28)` | `::selection` / `mark` |
 
+### prefers-contrast
+
+`@media (prefers-contrast: more)` では、form control / button などの強い境界線に使う `--nv-color-border-strong` を `#6b6b78` に上書きする。`--nv-color-border` やすべてのUI境界を変更するものではない。通常時の既定値は light が `#c9c9d2`、dark が `#3b3b45` であり、上書きは `:root` / `:root[data-theme="dark"]` / `:root[data-theme="light"]` の3セレクタで `#6b6b78` を適用する。この上書きはユーザー設定時のみ有効で、`data-theme` の specificity より後に置く。token の追加・削除はない (全72 tokenのまま)。
+
 ### Other
 
 色ではないが、テーマで切り替わる token。

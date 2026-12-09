@@ -115,6 +115,44 @@
     </section>
 
     <section>
+      <h2>Server-rendered output</h2>
+      <p class="nv-text-muted">
+        サーバーが計算した値を表示する。Nativumはクライアント側で自動更新しない。
+      </p>
+      <label for="order-total">Total</label>
+      <output id="order-total">¥1,200</output>
+    </section>
+
+    <section>
+      <h2>File upload</h2>
+      <form action="#" method="post" enctype="multipart/form-data">
+        <div class="nv-field">
+          <label for="avatar">Avatar</label>
+          <input id="avatar" name="avatar" type="file" accept="image/png, image/jpeg">
+        </div>
+        <button class="nv-primary" type="submit">Upload</button>
+      </form>
+    </section>
+
+    <section>
+      <h2>Search &amp; suggestions</h2>
+      <search>
+        <form action="#" method="get">
+          <div class="nv-field">
+            <label for="q">Search</label>
+            <input id="q" name="q" type="search" list="search-suggestions">
+            <datalist id="search-suggestions">
+              <option value="nativum"></option>
+              <option value="dialog"></option>
+              <option value="table"></option>
+            </datalist>
+          </div>
+          <button class="nv-primary" type="submit">Search</button>
+        </form>
+      </search>
+    </section>
+
+    <section>
       <h2>Disabled</h2>
       <div class="nv-stack-sm">
         <input type="text" value="Read only" disabled>

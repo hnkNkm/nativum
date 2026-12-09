@@ -27,6 +27,9 @@
 | `strong` | `--nv-font-weight-semibold` |
 | `ul` / `ol` | 下部マージン `--nv-space-4` + `padding-inline-start: var(--nv-space-6)` |
 | `li` | 下部マージン `--nv-space-1` |
+| `dl` | 下部マージン `--nv-space-4` |
+| `dt` | `--nv-font-weight-medium` |
+| `dd` | `margin-inline-start: var(--nv-space-4)`。連続する `dd + dt` は上マージン `--nv-space-3` |
 
 ### Links / Code / 引用 / 区切り / 図
 
@@ -64,6 +67,13 @@ base の適用にクラス付与は不要。個別要素を `div` 等で再実�
     <img src="/diagram.svg" alt="リクエスト処理フロー">
     <figcaption>図1: 処理フロー</figcaption>
   </figure>
+
+  <dl>
+    <dt>Status</dt>
+    <dd>Active</dd>
+    <dt>Owner</dt>
+    <dd>Hanako Tanaka</dd>
+  </dl>
 </main>
 ```
 

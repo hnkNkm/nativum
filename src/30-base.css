@@ -54,6 +54,22 @@
     margin-block-end: var(--nv-space-1);
   }
 
+  dl {
+    margin-block: 0 var(--nv-space-4);
+  }
+
+  dt {
+    font-weight: var(--nv-font-weight-medium);
+  }
+
+  dd {
+    margin-inline-start: var(--nv-space-4);
+  }
+
+  dd + dt {
+    margin-block-start: var(--nv-space-3);
+  }
+
   /* --- Links --- */
   a {
     color: var(--nv-color-link);

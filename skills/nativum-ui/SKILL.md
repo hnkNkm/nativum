@@ -84,7 +84,7 @@ Explain that Nativum does not provide this behavior
 | `references/components/badge.md` | 状態ラベル (ステータス・件数) を表示するとき |
 | `references/components/notice.md` | 状態メッセージ (情報・成功・警告・エラー) を表示するとき |
 | `references/components/utilities.md` | 視覚的に隠す補足テキスト (アイコンのみのボタンの名前など)・補助テキストの色が必要なとき |
-| `references/patterns/*.md` | ページ全体の組み立て方 (settings / login / dashboard / server actions) を確認するとき |
+| `references/patterns/*.md` | ページ全体の組み立て方 (settings / login / dashboard / server actions / print / app-shell / CRUD) を確認するとき |
 | `examples/*.html` | コンポーネントの正しい組み合わせ方・reference implementationを確認するとき |
 
 このSkillをアプリケーションへ vendor した場合、リポジトリ内の `docs/` と `src/` は存在しない。
