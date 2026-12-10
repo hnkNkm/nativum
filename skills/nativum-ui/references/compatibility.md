@@ -48,7 +48,7 @@ Nativumのcomponent API / native interactionの土台として扱うprimitive。
 - `forced-colors` — selectのネイティブ矢印復帰、button / card / dialog / `[aria-current="page"]` の下線
 - `prefers-contrast: more` — `--nv-color-border-strong: #6b6b78`
 - `<search>` — 2023 baseline。未対応では `<form role="search">`
-- Container Queries (v0.3.0 の実装では未使用。将来導入時も Enhancement)
+- Container Queries (v0.3.1 の実装では未使用。将来導入時も Enhancement)
 
 利用方針:
 
