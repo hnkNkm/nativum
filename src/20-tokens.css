@@ -1,4 +1,4 @@
-/* Nativum 0.3.0 — Design Tokens */
+/* Nativum 0.3.1 — Design Tokens */
 /* 主要デザイン値はすべてCSS Custom Propertiesとして公開する。 */
 /* アプリケーションは :root でトークンを上書きするだけでテーマを変更できる。 */
 /* Core が消費しないトークンは override-only (ホストアプリ用の予約) として公開する。 */

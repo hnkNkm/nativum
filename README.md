@@ -52,7 +52,7 @@ Release済みの `nativum.css` を読み込むだけです。
 Releaseから導入する場合は、バージョンをタグで固定し、デプロイ前に配布物の整合性を検証してください (upgrade時も再検証)。`nativum.css` と `SHA256SUMS` は同じタグのReleaseから取得します。
 
 ```sh
-TAG=v0.3.0   # 導入するReleaseタグ (例)
+TAG=v0.3.1   # 導入するReleaseタグ (例)
 BASE="https://github.com/hnkNkm/nativum/releases/download/$TAG"
 curl -LO "$BASE/nativum.css"
 curl -LO "$BASE/SHA256SUMS"

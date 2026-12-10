@@ -71,7 +71,7 @@ package managerは配送手段であり、実行時アーキテクチャでは�
 
 ```sh
 # 1. バージョンをタグで固定する (浮動ブランチ・latest URLを使わない)
-TAG=v0.3.0   # 導入するReleaseタグ (例)
+TAG=v0.3.1   # 導入するReleaseタグ (例)
 BASE="https://github.com/hnkNkm/nativum/releases/download/$TAG"
 
 # 2. 同じタグのReleaseから nativum.css と SHA256SUMS を取得する

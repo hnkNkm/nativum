@@ -1,6 +1,6 @@
 # Design Tokens — Agent向け
 
-Nativum 0.3.0 の design token の正本。**このファイルに無い `--nv-*` token は存在しない。** token 名を推測して生成しない。
+Nativum 0.3.1 の design token の正本。**このファイルに無い `--nv-*` token は存在しない。** token 名を推測して生成しない。
 
 token の既定値は `@layer nativum.tokens` の `:root` で宣言される公開 API である。例外は `prefers-reduced-motion: reduce` 時の `--nv-duration-fast` と `--nv-duration-normal` で、motion 層が `0.01ms` に上書きする (後述)。ホストアプリはレイヤー外の `:root` で上書きでき、Nativum はレイヤー外の CSS を持たないため、ホストの通常宣言は常に token 層より優先される。
 
