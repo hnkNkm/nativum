@@ -53,6 +53,7 @@
 - `command="request-close"` で `cancel` イベント経由で閉じる (ハンドラが無ければ `close` と同等)
 - `<form method="dialog">` のsubmitで閉じ、submitterボタンの `value` を `close(returnValue)` へ渡す (**サーバーへは送信されない**)
 - `dialog[open]` でサーバーレンダリング初期表示
+- `dialog` はUA既定の `margin: auto` による中央配置を維持する。`<dialog open>` は非モーダルとして水平方向に中央配置され、`showModal()` はモーダルとして水平・垂直に中央配置される。ホスト側で中央寄せのworkaroundを追加する必要はない
 - **デフォルトの `<dialog>` は backdrop クリックだけでは閉じない**。対応環境では `closedby="any"` でネイティブの light dismiss を opt-in できる (Enhancement)
 
 ## `method="dialog"` の使い分け

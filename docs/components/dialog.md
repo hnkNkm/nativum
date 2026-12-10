@@ -66,6 +66,7 @@ Enhancement: `commandfor` でトリガーとダイアログを結び、`command=
 - Escキーでキャンセル（`cancel` イベント）
 - `<form method="dialog">` の submit でダイアログを閉じ、submitterボタンの `value` を `close(returnValue)` へ渡す
 - `dialog[open]` でサーバーレンダリングされた初期表示
+- `dialog` はUA既定の `margin: auto` による中央配置を維持する。`<dialog open>` は非モーダルとして水平方向に中央配置され、`showModal()` はモーダルとして水平・垂直に中央配置される。ホスト側で中央寄せのworkaroundを追加する必要はない
 - デフォルトの `<dialog>` は backdrop クリックだけでは**閉じない**。対応環境では `closedby="any"` でネイティブの light dismiss を opt-in できる（Enhancement）
 
 ## `method="dialog"` の正しい使い方
